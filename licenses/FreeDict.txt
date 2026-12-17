@@ -1,0 +1,11 @@
+English–Russian dictionary data (dictionary.tsv.gz)
+Adapted from the English-Русский FreeDict+WikDict dictionary 2026.12.07
+Copyright (C) 2002-2026 Wiktionary contributors, https://www.wiktionary.org/
+Copyright (C) 2014-2026 Karl Bartel (WikDict), https://www.wikdict.com/
+Source via DBnary and FreeDict
+https://download.freedict.org/dictionaries/eng-rus/2026.12.07/freedict-eng-rus-2026.12.07.src.tar.xz
+This adapted dictionary is licensed under Creative Commons Attribution-ShareAlike 4.0 International.
+https://creativecommons.org/licenses/by-sa/4.0/
+The complete license is provided in FreeDict-COPYING.txt.
+Subnote changes include filtering entries, normalizing spelling, removing stress marks, extracting sense keywords and converting to compressed tab-separated text. See dictionary.py for the conversion.
+The dictionary is a separate data file. This notice applies to that data.

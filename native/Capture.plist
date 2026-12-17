@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.subnote.portable.capture</string>
+<key>CFBundleName</key><string>Subnote Capture</string>
+<key>NSAudioCaptureUsageDescription</key><string>Для локальных субтитров нужен звук Mac. Subnote не сохраняет аудио.</string>
+</dict></plist>

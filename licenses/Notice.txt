@@ -1,0 +1,16 @@
+Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+
+NVIDIA Nemotron Speech Streaming EN 0.6B
+https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b
+INT8 ONNX export from k2-fsa/sherpa-onnx, 160 ms, 2026-04-25
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
+See NVIDIA-Open-Model-License.txt for the governing license.
+
+LibriSpeech test-clean, Vassil Panayotov et al., https://www.openslr.org/12/
+CC BY 4.0, used for evaluation only. Audio and transcripts not included.
+
+Local English word n-gram counts
+Derived from the Tatoeba English CC0 sentence export dated 12 December 2026.
+https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences_CC0.tsv.bz2
+https://creativecommons.org/publicdomain/zero/1.0/
+The release contains frequency counts, not the sentence archive.

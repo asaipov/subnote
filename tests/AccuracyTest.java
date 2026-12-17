@@ -1,0 +1,102 @@
+import java.util.*;
+import java.nio.file.Path;
+
+final class AccuracyTest {
+    static void run()throws Exception{
+        Tests.check(Decoder.order(false,"auto",x->true).equals(List.of("cuda","vulkan","cpu")));
+        Tests.check(Decoder.order(false,"auto",x->x.equals("vulkan")).equals(List.of("vulkan","cpu")));
+        Tests.check(Decoder.order(false,"auto",x->false).equals(List.of("cpu")));
+        Tests.check(Decoder.order(false,"cpu",x->true).equals(List.of("cpu")));
+        Tests.check(Decoder.order(false,"vulkan",x->true).equals(List.of("vulkan","cpu")));
+        Tests.check(Decoder.order(true,"auto",x->true).equals(List.of("metal","cpu")));
+        var queue=new java.util.concurrent.ArrayBlockingQueue<Speech.Window>(3);
+        for(int i=1;i<=3;i++)Speech.enqueue(queue,new Speech.Window(new float[0],true,false,i));
+        Speech.enqueue(queue,new Speech.Window(new float[0],false,false,4));
+        Tests.check(queue.size()==3 && queue.remove().offset()==1);
+        Speech.enqueue(queue,new Speech.Window(new float[0],false,false,4));
+        Speech.enqueue(queue,new Speech.Window(new float[0],true,false,5));
+        Tests.check(queue.remove().offset()==2&&queue.remove().offset()==3&&queue.remove().offset()==5);
+        var shortReply=new Speech.Agreement(true,true);
+        var spoken=new ArrayList<String>();
+        for(int i=0;i<6;i++)spoken.add(shortReply.accept("not watch.",false));
+        Tests.check(String.join("",spoken).equals("not"));
+        Tests.check(shortReply.accept("not much.",true).equals("much."));
+        var reviewed=new ArrayList<Captions.Event>();
+        var reviewer=new Revision.Review();
+        var once=new Revision(new float[0],List.of(new Revision.Line(1,"I could not see anything")));
+        reviewer.apply(once,"I could see anything",reviewed::add);
+        Tests.check(reviewed.isEmpty());
+        reviewer.apply(once,"I could not see anything",reviewed::add);
+        reviewer.apply(once,"I could see anything",reviewed::add);
+        Tests.check(reviewed.isEmpty());
+        var correction=new Revision(new float[0],List.of(new Revision.Line(2,"they took a train")));
+        reviewer.apply(correction,"they took a plane",reviewed::add);
+        Tests.check(reviewed.isEmpty());
+        reviewer.apply(correction,"they took a plane",reviewed::add);
+        reviewer.apply(correction,"they took a train",reviewed::add);
+        Tests.check(reviewed.size()==1);
+        reviewer.apply(correction,"they took a train",reviewed::add);
+        Tests.check(reviewed.size()==2);
+        var agreement=new Revision.Review();
+        reviewed.clear();
+        agreement.apply(correction,"They took a train.",reviewed::add);
+        agreement.apply(correction,"they took a plane",reviewed::add);
+        Tests.check(reviewed.isEmpty());
+        Tests.check(Decoder.frameHint("text",false,false).equals("text"));
+        Tests.check(Decoder.frameHint("",true,false).charAt(0)==1);
+        Tests.check(Decoder.frameHint("",false,true).charAt(0)==2);
+        Tests.check(Decoder.frameHint("hint",true,true).equals((char)3+"hint"));
+        var high=Decoder.Answer.parse("91,98,93\t It was true.");
+        Tests.check(high.text().equals("It was true.")&&high.confidence()[1]==98);
+        Tests.check(Decoder.Answer.parse("bad,92\t two words").confidence().length==0);
+        Tests.check(Decoder.Answer.parse("101\t word").confidence().length==0);
+        Tests.check(Decoder.Answer.parse("87\t two words").confidence().length==0);
+        Tests.check(Decoder.Answer.parse("\t").text().isEmpty());
+        try{Decoder.Answer.parse("bad");throw new AssertionError();}
+        catch(java.io.IOException expected){Tests.check(true);}
+        Tests.check(Decoder.choose(Path.of("base.en.bin"),"","cpu").equals("cpu"));
+        var gate=new Speech.Agreement(true,true);
+        int[] low={32,94};
+        for(int i=0;i<3;i++)Tests.check(gate.accept("their train",false,0,low).isEmpty());
+        Tests.check(gate.accept("their train",false,0,low).equals("their train"));
+        Tests.check(gate.accept("their train arrives",true,0,new int[]{32,94,5}).equals("arrives"));
+        Tests.check(gate.accept("hello",true,0,new int[]{5}).equals("hello"));
+        Tests.check(Speech.context("ok").isEmpty());
+        Tests.check(Speech.context("Do you like it?").isEmpty());
+        Tests.check(Speech.context("We talked about family.").isEmpty());
+        var updates=new ArrayList<Captions.Event>();
+        var missing=new Revision(new float[0],List.of(new Revision.Line(1,"he said it was a long walk"),
+            new Revision.Line(2,"try again"),new Revision.Line(3,"what did you say")));
+        missing.publish("he said it was a long walk what did you say",updates::add);
+        Tests.check(updates.size()==2 && updates.stream().noneMatch(e->e.segment()==2));
+        updates.clear();
+        var questions=new Revision(new float[0],List.of(new Revision.Line(1,"where are we? what is this?"),
+            new Revision.Line(2,"this is the entrance to the park")));
+        questions.publish("what is this? this is the entrance to the park",updates::add);
+        Tests.check(updates.size()==1 && updates.get(0).segment()==2);
+        Tests.check(Speech.context("this is a sentence").equals("this is a sentence"));
+        Tests.check(Speech.context("word ".repeat(35)).split(" ").length==24);
+        var jobs=new ArrayList<Revision>();
+        var group=new Revision.Group();
+        for(int i=0;i<8;i++)group.add(i,new float[16000*4],"a sample sentence",jobs::add);
+        Tests.check(jobs.size()==4);
+        Tests.check(jobs.get(3).audio().length==16000*24);
+        Tests.check(jobs.get(3).lines().get(0).id()==2&&jobs.get(3).lines().get(5).id()==7);
+        group.add(8,new float[16000],"another sentence",jobs::add);
+        group.flush(jobs::add);group.flush(jobs::add);
+        Tests.check(jobs.size()==5&&jobs.get(4).lines().size()==6);
+        group.reset();
+        group.add(9,new float[16000*2],"hello world",jobs::add);
+        group.add(11,new float[16000*3],"fresh start",jobs::add);
+        group.flush(jobs::add);
+        Tests.check(jobs.size()==5);
+        var frames=new ArrayList<Captions.Page>();
+        var pages=new Captions(Captions.Mode.BALANCED,x->true,frames::add);
+        pages.accept(Captions.Event.text(1,"a red car", "",true),0);
+        pages.tick(500);
+        var old=List.copyOf(frames);
+        pages.accept(new Captions.Event(1,"a red cart","",true,true),700);
+        pages.tick(750);
+        Tests.check(frames.equals(old)&&pages.transcript().equals("a red cart"));
+    }
+}

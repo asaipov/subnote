@@ -1,0 +1,113 @@
+name: Desktop
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python restore.py
+      - run: python build.py
+      - name: Test silent gaps in Windows audio
+        shell: bash
+        if: runner.os != 'Windows'
+        run: c++ -std=c++17 tests/idle.cpp -o check-idle && ./check-idle
+      - run: cmake -S native -B build/native -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/native --config Release --parallel 2
+      - run: cmake --install build/native --config Release --prefix stage --component Desktop
+      - name: Install Vulkan tools on Windows builder
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = '1.4.328.1'
+          $installer = Join-Path $env:RUNNER_TEMP 'sdk.exe'
+          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" -OutFile $installer
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'LunarG') { throw 'Unexpected SDK signature' }
+          $root = "C:\VulkanSDK\$version"
+          $setup = Start-Process $installer -Wait -PassThru -ArgumentList "--root $root --accept-licenses --default-answer --confirm-command install"
+          if ($setup.ExitCode -ne 0 -or !(Test-Path "$root\Bin\glslc.exe")) { throw 'Vulkan SDK installation failed' }
+          "VULKAN_SDK=$root" >> $env:GITHUB_ENV
+          "$root\Bin" >> $env:GITHUB_PATH
+      - name: Install Vulkan tools on Linux builder
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev glslc
+      - name: Add Vulkan worker alongside CPU worker
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          cmake -S native -B build/vulkan -DSUBNOTE_GPU=VULKAN -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/vulkan --target SubnoteSpeech --config Release --parallel 2
+          cmake --install build/vulkan --config Release --prefix stage --component Desktop
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            test -f stage/bin/SubnoteSpeechVULKAN.exe
+            test -f stage/bin/SubnoteCapture.exe
+          else
+            test -x stage/bin/SubnoteSpeechVULKAN
+          fi
+      - if: runner.os == 'macOS'
+        run: |
+          cmake -S native -B build/metal -DSUBNOTE_GPU=METAL -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/metal --target SubnoteSpeech --config Release --parallel 2
+          cmake --install build/metal --config Release --prefix stage --component Desktop
+          bash native/mac.sh
+          bash native/bridge.sh
+          bash native/glass.sh
+          cp bin/SubnoteCapture bin/SubnoteBridge bin/libSubnoteGlass.dylib stage/bin/
+      - shell: bash
+        run: |
+          curl -fsSL --retry 3 https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin -o stage/bin/ggml-silero-v6.2.0.bin
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('stage/bin/ggml-silero-v6.2.0.bin').read_bytes()).hexdigest() == '2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987'"
+          cp Subnote.jar stage/
+          cp -R lib licenses stage/
+      - name: Bundle Nemotron and check streaming and Silero
+        run: |
+          python nemotron.py stage
+          java -jar stage/Subnote.jar --check
+      - name: Check noise rejection and speech retention
+        run: python tests/noise.py stage build/native/_deps/whisper_src-src/samples/jfk.wav
+      - name: Run streaming speech test
+        shell: bash
+        run: |
+          javac --release 17 -encoding UTF-8 -cp stage/Subnote.jar -d build tests/Measure.java tests/Replay.java
+          SEP=:
+          if [[ "$RUNNER_OS" == Windows ]]; then SEP=";"; fi
+          java -Djava.awt.headless=true -cp "stage/Subnote.jar${SEP}build" Measure NEMOTRON BALANCED build/native/_deps/whisper_src-src/samples/jfk.wav 2>build/nemo.err | tee build/nemo.log
+          grep -i '^FINAL .*country' build/nemo.log
+          ! grep 'NOTICE' build/nemo.err
+      - shell: bash
+        run: |
+          cp build/native/_deps/whisper_src-src/LICENSE stage/whisper.cpp-LICENSE
+          if test -f build/native/_deps/whisper_src-src/ggml/LICENSE; then
+            cp build/native/_deps/whisper_src-src/ggml/LICENSE stage/ggml-LICENSE
+          fi
+          jpackage --type app-image --dest dist --input stage --name Subnote --app-version 1.0.0 --main-jar Subnote.jar --main-class Subnote --jlink-options "--strip-debug --no-man-pages --no-header-files" --add-modules java.desktop,java.prefs,jdk.crypto.ec,java.logging,java.sql,jdk.unsupported,java.management,java.naming
+          cp README.md dist/
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            test -f dist/Subnote/Subnote.exe
+            test -f dist/Subnote/app/bin/SubnoteSpeech.exe
+            test -f dist/Subnote/app/bin/SubnoteSpeechVULKAN.exe
+            test -f dist/Subnote/app/nemotron/encoder.int8.onnx
+            python -c "import shutil; shutil.make_archive('Subnote-1.0.0-Windows-x64','zip','dist')"
+            exit 0
+          fi
+          tar -czf "Subnote-${{ matrix.os }}.tar.gz" -C dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Subnote-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            Subnote-*.tar.gz
+            Subnote-*.zip
