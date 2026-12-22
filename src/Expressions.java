@@ -11,6 +11,7 @@ final class Expressions {
     private static final Set<String> OBJECT=Set.of("it","him","her","them","me","you","us");
     static {
         for(String row:("""
+            make up|мириться, придумывать, составлять
             give up|бросить, отказаться
             look up|найти в справочнике
             look after|присматривать за
@@ -63,8 +64,9 @@ final class Expressions {
         }
     }
     private static final Pattern TOKEN=Pattern.compile("[a-zA-Z]+(?:['’][a-zA-Z]+)?");
+    static final int RADIUS=72;
     static Hit at(String body,int offset){
-        int from=Math.max(0,offset-72),to=Math.min(body.length(),offset+72);
+        int from=Math.max(0,offset-RADIUS),to=Math.min(body.length(),offset+RADIUS);
         var m=TOKEN.matcher(body).region(from,to);
         var tokens=new ArrayList<String>();var starts=new ArrayList<Integer>();var ends=new ArrayList<Integer>();
         int clicked=-1;

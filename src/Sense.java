@@ -32,10 +32,6 @@ final class Sense {
                 if(any(c,"dust layer line thread hair sand silk powder"))return "тонкий";
                 if(any(c,"thanks feel feeling i'm we're doing it's"))return "в порядке";
                 break;
-            case "book":
-                if(any(c,"flight room table hotel tickets appointment seats")&&!line.contains("a book "))return "забронировать";
-                if(any(c,"reading read author pages library wrote"))return "книга";
-                break;
             case "match":
                 if(any(c,"lit flame fire struck candle"))return "спичка";
                 if(any(c,"won football tennis soccer game team lost"))return "матч";

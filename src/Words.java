@@ -58,6 +58,16 @@ final class Words extends MouseAdapter {
         }catch(BadLocationException ignored){}
         return -1;
     }
+    static Expressions.Hit expression(JTextArea area,int at){
+        if(area.getClientProperty("subnote.language")!=VideoLanguage.EN)return null;
+        int from=Math.max(0,at-Expressions.RADIUS);
+        int length=Math.min(area.getDocument().getLength(),at+Expressions.RADIUS)-from;
+        if(length<=0)return null;
+        try{
+            var hit=Expressions.at(area.getText(from,length),at-from);
+            return hit==null?null:new Expressions.Hit(from+hit.start(),from+hit.end(),hit.lemma());
+        }catch(BadLocationException ex){return null;}
+    }
     private void update(){
         if(pointer==null)return;
         int n=hit(area,pointer);
@@ -69,6 +79,8 @@ final class Words extends MouseAdapter {
             int a=n,b=n+1;
             while(a>0&&!Character.isWhitespace(doc.getText(a-1,1).charAt(0)))a--;
             while(b<doc.getLength()&&!Character.isWhitespace(doc.getText(b,1).charAt(0)))b++;
+            var expression=expression(area,n);
+            if(expression!=null){a=expression.start();b=expression.end();}
             if(Study.key(doc.getText(a,b-a)).isBlank()){clear();return;}
             start=a;end=b;
             if(mark==null){

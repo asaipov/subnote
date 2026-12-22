@@ -93,16 +93,17 @@ jobs:
           if test -f build/native/_deps/whisper_src-src/ggml/LICENSE; then
             cp build/native/_deps/whisper_src-src/ggml/LICENSE stage/ggml-LICENSE
           fi
-          jpackage --type app-image --dest dist --input stage --name Subnote --app-version 1.0.0 --main-jar Subnote.jar --main-class Subnote --jlink-options "--strip-debug --no-man-pages --no-header-files" --add-modules java.desktop,java.prefs,jdk.crypto.ec,java.logging,java.sql,jdk.unsupported,java.management,java.naming
-          cp README.md dist/
           if [[ "$RUNNER_OS" == Windows ]]; then
-            test -f dist/Subnote/Subnote.exe
-            test -f dist/Subnote/app/bin/SubnoteSpeech.exe
-            test -f dist/Subnote/app/bin/SubnoteSpeechVULKAN.exe
-            test -f dist/Subnote/app/nemotron/encoder.int8.onnx
-            python -c "import shutil; shutil.make_archive('Subnote-1.0.0-Windows-x64','zip','dist')"
+            cmake -S native/windows-build -B build/win-local -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            cmake --build build/win-local --target Subnote SubnoteOpus --config Release --parallel 3
+            cmake --install build/win-local --config Release --prefix dist/Subnote --component Windows
+            cp -R stage/. dist/Subnote/app/
+            jlink --strip-debug --no-man-pages --no-header-files --add-modules java.desktop,java.prefs,jdk.crypto.ec,java.logging,java.sql,jdk.unsupported,java.management,java.naming,jdk.charsets --output dist/Subnote/runtime
+            python winpackage.py dist/Subnote --zip Subnote-Windows-x64.zip
             exit 0
           fi
+          jpackage --type app-image --dest dist --input stage --name Subnote --app-version 1.0.0 --main-jar Subnote.jar --main-class Subnote --jlink-options "--strip-debug --no-man-pages --no-header-files" --add-modules java.desktop,java.prefs,jdk.crypto.ec,java.logging,java.sql,jdk.unsupported,java.management,java.naming
+          cp README.md dist/
           tar -czf "Subnote-${{ matrix.os }}.tar.gz" -C dist .
       - uses: actions/upload-artifact@v4
         with:
@@ -111,3 +112,4 @@ jobs:
           path: |
             Subnote-*.tar.gz
             Subnote-*.zip
+            Subnote-*.zip.sha256

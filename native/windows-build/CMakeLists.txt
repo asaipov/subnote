@@ -1,0 +1,58 @@
+cmake_minimum_required(VERSION 3.24)
+project(SubnoteWindows LANGUAGES C CXX RC)
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Select a Windows x64 toolchain")
+endif()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_CLI OFF CACHE BOOL "" FORCE)
+set(WITH_MKL OFF CACHE BOOL "" FORCE)
+set(WITH_RUY ON CACHE BOOL "" FORCE)
+set(OPENMP_RUNTIME NONE CACHE STRING "" FORCE)
+set(SPM_ENABLE_SHARED OFF CACHE BOOL "" FORCE)
+set(SPM_ENABLE_TCMALLOC OFF CACHE BOOL "" FORCE)
+set(SPM_ENABLE_MSVC_MT_BUILD ON CACHE BOOL "" FORCE)
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+endif()
+# Sources may be supplied from a local checkout, including the CT2 submodules.
+include(FetchContent)
+FetchContent_Declare(ct GIT_REPOSITORY https://github.com/OpenNMT/CTranslate2.git
+  GIT_TAG v4.9.3 GIT_SHALLOW TRUE
+  GIT_SUBMODULES third_party/cpu_features third_party/cxxopts third_party/ruy third_party/spdlog
+  GIT_SUBMODULES_RECURSE TRUE)
+FetchContent_Declare(sp GIT_REPOSITORY https://github.com/google/sentencepiece.git
+  GIT_TAG v0.2.1 GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(ct sp)
+# Only the separately dispatched AVX512 kernels need this flag with Zig/Clang 19.
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 19)
+  set_property(SOURCE "${ct_BINARY_DIR}/kernels_avx512.cc" DIRECTORY "${ct_SOURCE_DIR}"
+    APPEND PROPERTY COMPILE_OPTIONS -mevex512)
+endif()
+add_executable(SubnoteOpus ../opus.cpp)
+add_executable(Subnote WIN32 ../LauncherWindows.c)
+target_include_directories(Subnote PRIVATE ..)
+if(MSVC)
+  target_sources(Subnote PRIVATE launcher.rc)
+  target_sources(SubnoteOpus PRIVATE ../utf8.manifest)
+else()
+  # Zig emits MS resource files that lld must receive outside the object archive.
+  function(add_resource target name)
+    set(file "${CMAKE_CURRENT_BINARY_DIR}/${name}.res")
+    add_custom_command(OUTPUT "${file}"
+      COMMAND "${CMAKE_RC_COMPILER}" -I "${CMAKE_CURRENT_SOURCE_DIR}/.." -fo "${file}" "${CMAKE_CURRENT_SOURCE_DIR}/${name}.rc"
+      DEPENDS "${name}.rc" ../Subnote.ico ../utf8.manifest VERBATIM)
+    add_custom_target(${target}Resource DEPENDS "${file}")
+    add_dependencies(${target} ${target}Resource)
+    target_link_libraries(${target} PRIVATE "${file}")
+  endfunction()
+  add_resource(Subnote launcher)
+  add_resource(SubnoteOpus worker)
+  target_link_options(Subnote PRIVATE "-Wl,--subsystem,windows")
+endif()
+target_link_libraries(Subnote PRIVATE user32)
+target_include_directories(SubnoteOpus PRIVATE "${ct_SOURCE_DIR}/include" "${sp_SOURCE_DIR}/src" "${sp_BINARY_DIR}")
+target_link_libraries(SubnoteOpus PRIVATE ctranslate2 sentencepiece-static)
+install(TARGETS SubnoteOpus RUNTIME DESTINATION app/bin COMPONENT Windows)
+install(TARGETS Subnote RUNTIME DESTINATION . COMPONENT Windows)

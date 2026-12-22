@@ -1,0 +1,37 @@
+﻿Язык	Выделение	Реплика	Источник значения	Значение	Перевод реплики
+EN	bank	We sat on the bank of the river.	Словарь	берег	Мы сидели на берегу реки.
+EN	bank	The bank approved my loan.	Словарь	банк	Банк одобрил мой кредит.
+EN	book	Can you book a table for two?	Словарь	забронировать	Можно ли заказать столик на двоих?
+EN	book	I left my book on the train.	Словарь	книга, забронировать	Я оставил свою книгу в поезде.
+EN	charge	They charge ten dollars for delivery.	Словарь	взимать плату	Они берут 10 долларов за доставку.
+EN	charge	I need to charge my phone.	Словарь	заряжать	Мне нужно зарядить телефон.
+EN	fine	You have to pay a fine.	Словарь	штраф	Вы должны заплатить штраф.
+EN	fine	I feel fine today.	Словарь	в порядке	Сегодня я чувствую себя прекрасно.
+EN	make up	You don't have to make up an excuse.	Словарь	мириться, помириться	Тебе не нужно придумывать оправдания.
+EN	put up with	I can't put up with this noise.	Словарь	мириться с	Я не могу смириться с этим шумом.
+EN	turn down	Don't turn down the offer.	Словарь	отклонить	Не отказывайся от предложения.
+EN	miss	I miss my family.	Словарь	скучать по	Я скучаю по своей семье.
+DE	Bank	Wir sitzen auf einer Bank im Park.	OPUS-MT	Банк	Сидим на скамейке в парке.
+DE	Bank	Die Bank hat meinen Kredit abgelehnt.	OPUS-MT	Банк	Банк отказался от моего кредита.
+DE	Schloss	Das Schloss an der Tür ist kaputt.	OPUS-MT	Замок	Замок на двери сломан.
+DE	Schloss	Wir haben ein altes Schloss besichtigt.	OPUS-MT	Замок	Мы осмотрели старинный замок.
+DE	Zug	Der Zug kommt zehn Minuten später.	Словарь	поезд	Поезд прибывает на 10 минут позже.
+DE	Zug	Du bist am Zug.	Словарь	поезд	Твой ход.
+DE	Häuser	Die Häuser sind groß.	Словарь	дом	Дома большие.
+DE	geht	Wie geht es dir?	Словарь	идти	Как ты?
+DE	auf	Ich stehe um sieben Uhr auf.	OPUS-MT	на	Я встаю в 7 утра.
+DE	umsteigen	Wir müssen in Berlin umsteigen.	OPUS-MT	Пересадка	Мы должны переехать в Берлин.
+DE	keine	Ich habe heute keine Zeit.	OPUS-MT	нет	У меня сегодня нет времени.
+DE	an	Ruf mich morgen an.	OPUS-MT	АН	Позвони мне завтра.
+KO	배가	배가 고파요.	OPUS-MT	Корабль.	Я голодна.
+KO	배가	배가 항구에 도착했어요.	OPUS-MT	Корабль.	Корабль прибыл в порт.
+KO	눈이	밖에 눈이 많이 와요.	OPUS-MT	Глаз.	Там много снега.
+KO	눈이	눈이 너무 아파요.	OPUS-MT	Глаз.	У меня глаза болит.
+KO	학교에	저는 오늘 학교에 가지 않았어요.	Словарь	школа	Я сегодня не ходил в школу.
+KO	영화	내일 같이 영화 보러 갈까요?	Словарь	фильм	Хочешь завтра с нами в кино?
+KO	친구랑	어제 친구랑 영화를 봤어요.	OPUS-MT	С другом.	Вчера мы с другом смотрели фильм.
+KO	공부하고	저는 한국어를 공부하고 있어요.	OPUS-MT	Я учусь.	Я изучаю корейский.
+KO	시간이	지금 시간이 없어요.	Словарь	время	У нас нет времени.
+KO	괜찮아요	아니요, 괜찮아요.	Словарь	всё в порядке	Нет, все в порядке.
+KO	못	저는 매운 음식을 못 먹어요.	OPUS-MT	Нет.	Я не могу есть вкусную еду.
+KO	물을	물을 좀 주세요.	Словарь	вода	Дайте мне воды.

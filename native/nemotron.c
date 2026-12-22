@@ -56,6 +56,8 @@ int main(int argc,char **argv){
     if(!r)return 3;
     const int nbest=getenv("SUBNOTE_NBEST")!=NULL;
     const char *language=getenv("SUBNOTE_NEMO_LANGUAGE");
+    char next_language[17]={0};
+    const int can_switch=language&&getenv("SUBNOTE_STREAM_LANGUAGE");
     // Two stream states share the same model. High bit selects the optional
     // staggered stream, with its own acoustic cache, boundaries and timestamps.
     const SherpaOnnxOnlineStream *streams[2]={SherpaOnnxCreateOnlineStream(r),NULL};
@@ -64,8 +66,22 @@ int main(int argc,char **argv){
     float pcm[32000];
     int initialized[2]={0,0};
     int status=0;
-    if(!streams[0]||!send_frame("ready"))status=4;
+    if(!streams[0]||!send_frame(can_switch?"ready+language":"ready"))status=4;
     while(!status && fread(&count,4,1,stdin)==1){
+        // Change only the prompt for a fresh stream. Never mutate a live stream.
+        if(can_switch && (count & 0xffffffe0u)==0x20000000u){
+            unsigned len=count&31;
+            char code[17]={0};
+            if(len<2||len>16||fread(code,1,len,stdin)!=len){status=5;break;}
+            if(streams[0]||streams[1]||strspn(code,"abcdefghijklmnopqrstuvwxyz-")!=len){
+                if(!send_frame("busy")){status=7;break;}
+                continue;
+            }
+            memcpy(next_language,code,len+1);
+            language=next_language;
+            if(!send_frame("ok")){status=7;break;}
+            continue;
+        }
         // Secondary estimates are disposable. Do not decode 2 s of zeros
         // just to throw away that context at an internal boundary.
         if(count==0xc0000000u){

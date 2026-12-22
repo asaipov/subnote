@@ -5,9 +5,11 @@ import java.util.ArrayList;
 import java.util.function.*;
 
 final class Options {
-    record Values(Captions.Mode mode,Captions.Engine engine,boolean quick,String source,Deck.Target target,String deck,boolean dark,int size,int shade,Nemotron.Config nemo,AudioProfile audio){
+    // UI rollout only. The package manager, models and preferences stay intact.
+    static final boolean SHOW_LANGUAGES=false;
+    record Values(Captions.Mode mode,Captions.Engine engine,boolean quick,String source,Deck.Target target,String deck,boolean dark,int size,int shade,Nemotron.Config nemo,AudioProfile audio,VideoLanguage video){
         Values(Captions.Mode mode,Captions.Engine engine,boolean quick,String source,Deck.Target target,String deck,boolean dark,int size,int shade,Nemotron.Config nemo){
-            this(mode,engine,quick,source,target,deck,dark,size,shade,nemo,AudioProfile.DEFAULT);
+            this(mode,engine,quick,source,target,deck,dark,size,shade,nemo,AudioProfile.DEFAULT,VideoLanguage.EN);
         }
         Values(Captions.Mode mode,Captions.Engine engine,boolean quick,String source,Deck.Target target,String deck,boolean dark,int size,int shade){
             this(mode,engine,quick,source,target,deck,dark,size,shade,Nemotron.Config.DEFAULT);
@@ -17,13 +19,13 @@ final class Options {
     final JTextField name,terms;
     boolean beam,verifyLive,preserve,autoTerms,half;
     final String savedTerms;
-    final JButton[] nav=new JButton[5];
+    final JButton[] nav=new JButton[SHOW_LANGUAGES?6:5];
     final AudioStats stats;
     boolean vad,level,lowMemory;
     String bundle;
     final ArrayList<Runnable> updates=new ArrayList<>();
     final JLabel note=Surface.label("",13,Surface.muted,false);
-    final String[] titles={"Основные","Субтитры","Перевод","Карточки","Звук"};
+    final String[] titles={"Основные","Субтитры","Перевод","Карточки","Звук","Языки"};
     Captions.Mode mode;
     Captions.Engine engine;
     boolean quick,accepted,dark;
@@ -35,9 +37,120 @@ final class Options {
     JDialog window;
     int tab;
 
+    private final java.util.EnumMap<VideoLanguage,String> names=new java.util.EnumMap<>(VideoLanguage.class);
+    private final java.util.EnumMap<VideoLanguage,String> translators=new java.util.EnumMap<>(VideoLanguage.class);
+    private VideoLanguage video,original;
+    private static volatile String progress="";
+    private static volatile VideoLanguage installed;
+    private static final java.util.concurrent.atomic.AtomicBoolean busy=new java.util.concurrent.atomic.AtomicBoolean();
+    private final Timer monitor=new Timer(250,e->{
+        if(tab==5)note.setText(progress);
+        if(!busy.get()){
+            ((Timer)e.getSource()).stop();
+            if(installed!=null&&LanguagePacks.ready(installed)){
+                translators.put(installed,Translations.OPUS);
+                if(video==installed)source=Translations.OPUS;
+            }
+            if(tab==5||tab==2)select(tab);
+        }
+    });
+    private void packageTask(VideoLanguage lang,boolean delete){
+        if(!busy.compareAndSet(false,true))return;
+        installed=null;progress="Подготовка…";monitor.start();select(5);
+        Media.work.execute(()->{
+            try{
+                if(delete&&lang==null)LanguagePacks.removeSpeech();
+                else if(delete)LanguagePacks.remove(lang);
+                else if(lang==null)LanguagePacks.installSpeech(s->progress=s);
+                else LanguagePacks.install(lang,s->progress=s);
+                if(!delete)installed=lang;
+                progress=delete?"Пакет удалён":"Готово. Выберите язык видео и сохраните настройки.";
+            }catch(Exception e){
+                progress=e instanceof java.net.UnknownHostException?"Нет сети. Повторите загрузку при подключении.":
+                    (delete?"Не удалось удалить пакет · ":"Не удалось установить пакет · ")+(e.getMessage()==null?"повторите попытку":e.getMessage());
+                if(System.getenv("SUBNOTE_DEBUG")!=null)e.printStackTrace();
+            }finally{busy.set(false);}
+        });
+    }
+    void switchLanguage(VideoLanguage next){
+        if(next==video)return;
+        names.put(video,name.getText());translators.put(video,source);
+        video=next;
+        var prefs=java.util.prefs.Preferences.userNodeForPackage(Subnote.class);
+        name.setText(names.getOrDefault(next,prefs.get(next.deckKey(),next.deck)));
+        source=translators.getOrDefault(next,Translations.restore(next,prefs.get(
+            "translator."+next.code,"")));
+        if(next!=VideoLanguage.EN)engine=Captions.Engine.NEMOTRON;
+        if(!busy.get())progress="";
+        if(source.equals(Translations.OPUS)&&!LanguagePacks.ready(video))source="Словарь";
+        select(5);
+    }
+    private void languages(){
+        boolean running=busy.get(),speech=LanguagePacks.speechReady();
+        boolean supported=java.nio.file.Files.isExecutable(Speech.find("SubnoteOpus"))&&Nemotron.available();
+        heading("Язык видео · перевод на русский");
+        for(var lang:VideoLanguage.values()){
+            boolean en=lang==VideoLanguage.EN,ready=LanguagePacks.ready(lang);
+            var row=Surface.strip(0,0,0);
+            var pick=Surface.button((video==lang?"✓  ":"")+lang.label,false,()->{
+                if(busy.get())note.setText(progress);
+                else if(en||supported&&speech)switchLanguage(lang);
+                else note.setText("Сначала установите общую модель речи внизу.");
+            });
+            pick.setHorizontalAlignment(SwingConstants.LEFT);
+            pick.setSelected(video==lang);pick.setBackground(Surface.tile);
+            boolean selectable=!running&&(en||supported&&speech);
+            pick.setName("language-"+lang.code);pick.setEnabled(!running);
+            pick.setForeground(selectable?(video==lang?Surface.accent:Surface.ink):Surface.muted);
+            row.add(pick);
+            if(!en&&supported){
+                var actions=Surface.panel(new FlowLayout(FlowLayout.RIGHT,3,0));
+                boolean offline=LanguagePacks.offline(lang);
+                var install=Surface.button(ready?"Переустановить":offline?"Установить":"Скачать",false,()->packageTask(lang,false));
+                install.setName("install-"+lang.code);install.setEnabled(!running);
+                install.setToolTipText(offline?"Установить из папки SubnotePacks рядом с приложением.":"Загрузка модели с Hugging Face. Текст и аудио не отправляются.");
+                actions.add(install);
+                if(ready&&original!=lang&&video!=lang){
+                    var remove=Surface.button("Удалить",false,()->packageTask(lang,true));
+                    remove.setName("remove-"+lang.code);remove.setEnabled(!running);
+                    remove.setToolTipText("Чтобы удалить пакет, сохраните другой язык видео.");
+                    actions.add(remove);
+                }
+                row.add(actions,BorderLayout.EAST);
+            }
+            Surface.put(body,row,39,3);
+            int size=lang==VideoLanguage.DE?246:84;
+            String detail=en?(ready?"Встроены Nemotron EN, словарь и OPUS-MT":"Английские субтитры и словарь"):
+                LanguagePacks.damaged.contains(LanguagePacks.translation(lang))?"Повреждён перевод · установите пакет заново":
+                LanguagePacks.damaged.contains(LanguagePacks.speech())?"Повреждена модель речи · установите пакет заново":
+                !supported?"Нужна сборка с Nemotron и OPUS-MT":
+                ready&&speech?"Nemotron 3.5 и OPUS-MT · установлено":
+                (speech?"Речь доступна · ":"")+"OPUS-MT "+size+" МБ"+(speech?"":" + общая модель речи");
+            Surface.put(body,Surface.label(detail,13,Surface.muted,false),20,13);
+        }
+        if(supported){
+            heading("Общая модель речи для немецкого и корейского");
+            if(!speech){
+                var setup=Surface.button(LanguagePacks.offlineSpeech()?"Установить Nemotron 3.5 из локального архива":"Скачать Nemotron 3.5 · 475 МБ",false,()->packageTask(null,false));
+                setup.setBackground(Surface.tile);setup.setEnabled(!running);
+                Surface.put(body,setup,40,5);
+            }else{
+                Surface.put(body,Surface.label("Nemotron 3.5 · установлено, 682 МБ на диске",13,Surface.muted,false),23,6);
+                if(original==VideoLanguage.EN&&video==VideoLanguage.EN&&!LanguagePacks.ready(VideoLanguage.DE)&&!LanguagePacks.ready(VideoLanguage.KO)){
+                    var remove=Surface.button("Удалить общую модель",false,()->packageTask(null,true));
+                    remove.setEnabled(!running&&original==VideoLanguage.EN&&video==VideoLanguage.EN);
+                    Surface.put(body,remove,36,4);
+                }
+            }
+        }
+        if(running)monitor.start();
+        note.setText(progress.isEmpty()?"Язык можно сменить во время просмотра.":progress);
+        note.setToolTipText(progress);
+    }
+
     Options(Values v,int first,boolean listen){this(v,first,listen,new AudioStats());}
     Options(Values v,int first,boolean listen,AudioStats counters){
-        stats=counters;bundle=v.audio().bundle();vad=v.audio().vad();
+        video=original=v.video();stats=counters;bundle=v.audio().bundle();vad=v.audio().vad();
         lowMemory=v.audio().lowMemory();level=v.audio().level();
         dark=v.dark();size=v.size();shade=v.shade();
         mode=v.mode();engine=v.engine();quick=v.quick();source=v.source();target=v.target();
@@ -60,7 +173,7 @@ final class Options {
         var tabs=Surface.card(Surface.rail,16,new BorderLayout());
         tabs.setPreferredSize(new Dimension(185,100));tabs.setBorder(new EmptyBorder(15,9,15,9));
         var items=Surface.stack();tabs.add(items);
-        String[] glyphs={"settings","subs","translate","cards","subs"};
+        String[] glyphs={"settings","subs","translate","cards","sound","languages"};
         for(int i=0;i<nav.length;i++){
             int index=i;
             var b=Surface.button(titles[i],false,()->select(index));nav[i]=b;
@@ -76,8 +189,15 @@ final class Options {
         bottom.add(note);bottom.add(save,BorderLayout.EAST);root.add(bottom,BorderLayout.SOUTH);
         Surface.key(root,"ESCAPE",this::close);name.addActionListener(e->accept());select(first);
     }
-    void close(){if(window!=null)window.dispose();}
+    void close(){monitor.stop();if(window!=null)window.dispose();}
     void accept(){
+        if(busy.get()){if(SHOW_LANGUAGES)select(5);return;}
+        if(source.equals(Translations.OPUS)&&!LanguagePacks.ready(video)){
+            select(2);note.setText("Выберите установленный переводчик.");return;
+        }
+        if(video!=VideoLanguage.EN&&!LanguagePacks.speechReady()){
+            select(SHOW_LANGUAGES?5:1);note.setText("Сначала установите общую модель речи.");return;
+        }
         if(name.getText().isBlank()||name.getText().strip().length()>java.util.prefs.Preferences.MAX_VALUE_LENGTH){
             select(3);note.setForeground(new Color(173,57,51));note.setText("Проверьте название колоды");name.requestFocusInWindow();return;
         }
@@ -91,8 +211,8 @@ final class Options {
     }
     Values show(JFrame frame){
         window=Surface.dialog(frame,"Настройки Subnote",root,752,608);
-        window.setVisible(true);
-        return accepted?new Values(mode,engine,quick,source,target,name.getText().strip(),dark,size,shade,new Nemotron.Config(beam,terms.getText(),verifyLive,preserve,autoTerms,half),new AudioProfile(bundle,vad,level,lowMemory)):null;
+        window.setVisible(true);monitor.stop();
+        return accepted?new Values(mode,engine,quick,source,target,name.getText().strip(),dark,size,shade,new Nemotron.Config(beam,terms.getText(),verifyLive,preserve,autoTerms,half),new AudioProfile(bundle,vad,level,lowMemory),video):null;
     }
     void heading(String text){Surface.put(body,Surface.label(text,14,Surface.ink,true),19,7);}
     void choice(String title,String hint,BooleanSupplier active,Runnable click){
@@ -118,13 +238,13 @@ final class Options {
         line.add(l,BorderLayout.WEST);line.add(slider);line.add(n,BorderLayout.EAST);Surface.put(body,line,51,2);
     }
     void select(int page){
-        tab=page;updates.clear();body.removeAll();note.setForeground(Surface.muted);
+        tab=page;note.setToolTipText(null);updates.clear();body.removeAll();note.setForeground(Surface.muted);
         for(int i=0;i<nav.length;i++){
             nav[i].setSelected(i==page);
             nav[i].setForeground(i==page?Surface.accent:Surface.muted);
         }
         title.setText(titles[page]);
-        if(page==0){
+        if(page==5){languages();}else if(page==0){
             heading("Оформление");
             choice("Тёмное","Графитовые окна и лавандовые акценты",()->dark,()->dark=true);
             choice("Светлое","Светлые окна и синие акценты",()->!dark,()->dark=false);
@@ -148,7 +268,14 @@ final class Options {
                 case BALANCED -> "Сомнительные слова проверяются перед показом.";
                 case CINEMA -> "Целая реплика после паузы. Точнее, но задержка до нескольких секунд.";
             }));
-            Surface.put(body,hint,20,16);heading(Nemotron.available()?"Распознавание английской речи · Nemotron":"Распознавание английской речи");
+            Surface.put(body,hint,20,16);if(video!=VideoLanguage.EN){
+                heading("Nemotron 3.5 · "+video.label);
+                choice("INT8 · 160 мс","Общая модель для немецкого и корейского",()->true,()->{});
+                choice("Расширенный поиск","Сравнивать несколько вариантов распознавания",()->beam,()->beam=!beam);
+                choice("Аудиоконтекст","Сохранять звук на стыках длинных фрагментов",()->preserve,()->preserve=!preserve);
+                note.setText("Английские подсказки и автословарь отключены.");
+            }else{
+            heading(Nemotron.available()?"Распознавание английской речи · Nemotron":"Распознавание английской речи");
             if(Nemotron.available()){
                 var models=Surface.panel(new GridLayout(1,0,6,0));
                 for(int profile=0;profile<2;profile++){
@@ -215,13 +342,23 @@ final class Options {
                 Surface.put(body,toggle,35,4);
                 note.setText("Распознавание выполняется на устройстве.");
             }
+            }
         }else if(page==2){
-            Surface.put(body,Surface.label("Сначала ищем слово или выражение в словаре EN → RU.",14,Surface.muted,false),28,10);
-            heading("Переводчик");
+            heading(video.label+" → Русский");
+            if(LanguagePacks.ready(video))
+                choice("Словарь + OPUS-MT","Значение слова и перевод всей реплики на устройстве",()->source.equals(Translations.OPUS),()->source=Translations.OPUS);
             choice("Словарь","Только локальные переводы и ручной ввод",()->source.equals("Словарь"),()->source="Словарь");
-            if(Media.MAC)choice("Apple","Языковая пара в настройках macOS",()->source.equals("Apple"),()->source="Apple");
-            choice("MyMemory","Отправляет выделенный текст через интернет",()->source.equals("MyMemory"),()->source="MyMemory");
-            note.setText("MyMemory включается только до выхода из Subnote.");
+            if(video==VideoLanguage.EN){
+                if(Media.MAC)choice("Apple","Языковая пара в настройках macOS",()->source.equals("Apple"),()->source="Apple");
+                choice("MyMemory","Отправляет выделенный текст через интернет",()->source.equals("MyMemory"),()->source="MyMemory");
+                note.setText("MyMemory включается только до выхода из Subnote.");
+            }else if(SHOW_LANGUAGES){
+                if(!LanguagePacks.ready(video)){
+                    var manage=Surface.button("Установить переводчик в разделе «Языки»",false,()->select(5));
+                    Surface.put(body,manage,42,4);
+                }
+                note.setText("Для немецкого и корейского доступен базовый словарь.");
+            }
         }else if(page==4){
             {
                 heading("Источник системного звука");

@@ -1,0 +1,46 @@
+Subnote German and Korean dictionary data, adapted 2026-12-22.
+These separate indices are distributed under Creative Commons Attribution-ShareAlike 4.0 International.
+https://creativecommons.org/licenses/by-sa/4.0/
+The complete license is provided in FreeDict-COPYING.txt.
+
+lexicons/de.tsv.gz
+Deutsch-Русский FreeDict+WikDict dictionary 2026.12.07
+Copyright (C) 2002-2026 Wiktionary contributors, https://www.wiktionary.org/
+Copyright (C) 2014-2026 Karl Bartel (WikDict), https://www.wikdict.com/
+Source via DBnary and FreeDict
+https://download.freedict.org/dictionaries/deu-rus/2026.12.07/freedict-deu-rus-2026.12.07.src.tar.xz
+
+lexicons/ko.tsv.gz
+Russian Wiktionary contributors, https://ru.wiktionary.org/
+Individual contributors are listed in the page history of each headword.
+Extracted with Wiktextract by Tatu Ylonen and contributors via Kaikki.org
+https://kaikki.org/ruwiktionary/Корейский/index.html
+
+Subnote changes include filtering entries, normalizing spelling and stress marks,
+extracting short Russian senses and converting to compressed tab-separated text.
+The conversion and input digests are in lexicons.py.
+
+lexicons/de.forms.gz
+German form index derived from English Wiktionary contributors via UniMorph German.
+Source https://github.com/unimorph/deu/tree/d226d2112d3490d8f04ece10d4538123d4297a39
+Original German table CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/
+The adapted index is distributed under CC BY-SA 4.0 as linked above.
+
+lexicons/ko.forms.gz
+Korean forms from English Wiktionary contributors, https://en.wiktionary.org/
+Page histories list the individual authors for each lemma. CC BY-SA 4.0.
+Extracted by Tatu Ylonen and Wiktextract contributors from the 2026-10-01 dump.
+https://kaikki.org/dictionary/Korean/kaikki.org-dictionary-Korean.jsonl
+The adapted Korean form index is distributed under CC BY-SA 4.0.
+
+Both form tables were normalized, filtered to lemmas with local definitions,
+deduplicated and sorted by surface form. See morphology.py for checksums.
+
+Russian inflections (lexicons/ru.forms)
+OpenCorpora dictionary contributors, https://opencorpora.org/
+Source via pymorphy3-dicts-ru 2.4.417150.4580142, https://github.com/no-plagiarism/pymorphy3-dicts
+Data and modified subset licensed under CC BY-SA 3.0
+https://creativecommons.org/licenses/by-sa/3.0/
+Adaptation by Subnote: selected dictionary gloss lexemes, normalized spelling,
+omitted identity and conflicting entries, sorted and compressed in blocks.
+See russian_forms.py for the reproducible conversion.

@@ -91,7 +91,8 @@ final class OverlayTest {
             var app=new Subnote();
             Tests.check(app.listen.getText().equals("Включить субтитры"));
             Tests.check(app.listen.getAccessibleContext().getAccessibleName().equals(app.listen.getText()));
-            Tests.check(java.util.Arrays.stream(app.dock.getComponents()).filter(c->c instanceof JButton).count()==3);
+            var buttons=java.util.Arrays.stream(app.dock.getComponents()).filter(c->c instanceof JButton).toList();
+            Tests.check(buttons.equals(java.util.List.of(app.listen,app.history,app.more)));
             app.text.setText("A few more words");
             for(int width:new int[]{470,820,1240}){
                 app.hoverControls(false);

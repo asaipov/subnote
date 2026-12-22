@@ -17,7 +17,11 @@ with tempfile.TemporaryDirectory() as tmp:
         z.writestr("META-INF/MANIFEST.MF","Manifest-Version: 1.0\r\nMain-Class: Subnote\r\nClass-Path: "+"\r\n  ".join(str(f.as_posix()) for f in sorted(Path("lib").glob("*.jar")))+"\r\n\r\n")
         z.write("english-ngram.gz",compress_type=zipfile.ZIP_STORED)
         z.write("dictionary.tsv.gz",compress_type=zipfile.ZIP_STORED)
-        for f in ["FreeDict.txt","FreeDict-COPYING.txt"]:z.write(Path("licenses")/f)
+        z.write("lexicons/ru.forms",compress_type=zipfile.ZIP_STORED)
+        for name in ("de", "ko"):
+            for ext in (".tsv.gz",".forms.gz"):
+                z.write(Path("lexicons")/(name+ext),compress_type=zipfile.ZIP_STORED)
+        for f in ["FreeDict.txt","FreeDict-COPYING.txt","Lexicons.txt"]:z.write(Path("licenses")/f)
         for f in sorted(classes.rglob("*.class")):
             z.write(f,f.relative_to(classes))
     compile_java("tests",tests,"-cp","Subnote.jar")

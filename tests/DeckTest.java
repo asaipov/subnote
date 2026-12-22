@@ -27,6 +27,14 @@ final class DeckTest {
             try{db.save(other,Deck.Target.ANKI,offline);throw new AssertionError();}catch(IOException ex){Tests.check(db.list("test").size()==1);}
             try{db.save(other,Deck.Target.BOTH,offline);throw new AssertionError();}catch(IOException ex){Tests.check(db.list("test").size()==2&&ex.getMessage().contains("сохранено"));}
             db.export("test",dir.resolve("test.tsv"));Tests.check(Files.readString(dir.resolve("test.tsv")).contains("bank\tберег"));
+            for(var lang:VideoLanguage.values()){
+                var term=switch(lang){case EN->"bank";case DE->"Häuser";case KO->"학교에";};
+                var card=new Study.Card(term,lang.lookup(new Study.Selection(term,term)),term,"тест",lang.deck);
+                db.save(card,Deck.Target.LOCAL,offline,lang);
+                db.save(card,Deck.Target.LOCAL,offline,lang);
+                var rows=new Deck(db.file).list(lang.deck);
+                Tests.check(rows.size()==1&&rows.get(0).card().equals(card));
+            }
             Tests.check(Deck.field("=1+1").startsWith("'"));
         }finally{
             try(var files=Files.list(dir)){for(var path:files.toList())Files.delete(path);}

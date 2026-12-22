@@ -50,6 +50,10 @@ final class Glass {
                     g.drawRoundRect(2,4,20,16,5,5);g.drawLine(6,11,10,11);g.drawLine(14,11,18,11);g.drawLine(6,15,16,15);
                 }
                 case "cards" -> {g.drawRoundRect(2,7,20,14,4,4);g.drawLine(6,3,18,3);}
+                case "languages" -> {
+                    g.drawOval(2,2,20,20);g.drawOval(8,2,8,20);
+                    g.drawLine(3,8,21,8);g.drawLine(3,16,21,16);
+                }
                 case "translate" -> {
                     g.drawLine(2,6,14,6);g.drawLine(8,3,8,6);g.drawArc(-6,-1,18,18,263,78);
                     g.drawLine(5,9,11,16);g.drawPolyline(new int[]{12,17,22},new int[]{21,9,21},3);g.drawLine(14,17,20,17);

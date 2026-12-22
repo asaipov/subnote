@@ -69,6 +69,25 @@ final class Lexicon {
         Map.entry("spring",List.of("весна","родник","пружина")),
         Map.entry("right",List.of("правильный","право","правый","направо","прав")),
         Map.entry("miss",List.of("скучать по","упустить","пропустить","промахнуться")));
+    static List<String> alternatives(Study.Selection selection){
+        // A hint affects the instant preview only. Keep the candidate inventory
+        // available even if a rule had a strong preference.
+        var result=new LinkedHashSet<String>();
+        var preview=answer(selection);
+        if(!preview.text().isBlank())Collections.addAll(result,preview.text().split(",\\s+"));
+        result.addAll(preview.options());
+        for(String form:forms(Study.key(selection.word()))){
+            result.addAll(curated.getOrDefault(form,List.of()));
+            for(String row:Data.words.getOrDefault(form,List.of())){
+                String[] fields=row.split("\t",-1);
+                for(String gloss:fields[1].split("\\|")){
+                    if(!gloss.isBlank())result.add(gloss);
+                    if(result.size()>=24)return List.copyOf(result);
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
     static String lookup(Study.Selection selection){return answer(selection).text();}
     static Answer answer(Study.Selection selection){
         if(selection.sentence().length()>600)return find(selection);
@@ -80,6 +99,8 @@ final class Lexicon {
         if(line.length()>600)return;
         for(String word:line.split(" "))answer(new Study.Selection(Study.key(word),line));
     }
+    private static final Set<String> NOUN_MARKERS=Set.of("a","an","the","my","his","her","your","our","their","this","that");
+    private static final Set<String> VERB_MARKERS=Set.of("to","can","will","could","should","would","must","don't","didn't","they","we","you","i");
     private static Answer find(Study.Selection selection){
         String word=Study.key(selection.word());
         if(word.isBlank()||word.length()>80)return new Answer("");
@@ -89,12 +110,37 @@ final class Lexicon {
         if(!expression.isEmpty())return new Answer(expression);
         if(selection.sentence().matches("(?s).*\\bDocker\\b.*")&&word.equals("docker"))return new Answer("Docker");
         String base=forms(word).stream().filter(curated::containsKey).findFirst().orElse(word);
+        // Use the clicked occurrence, not a determiner attached to another
+        // occurrence of the same word elsewhere in the subtitle.
+        String before=selection.sentence().substring(0,Math.max(0,Math.min(selection.offset(),selection.sentence().length()))).strip();
+        String previous=Study.key(before.substring(before.lastIndexOf(' ')+1));
+        boolean noun=NOUN_MARKERS.contains(previous);
+        boolean verb=VERB_MARKERS.contains(previous);
         String exact=Sense.resolve(base,word,sentence,context);
-        if(!exact.isEmpty())return new Answer(exact);
         if(curated.containsKey(base)){
             var options=curated.get(base);
+            if(noun!=verb){
+                var pos=new LinkedHashSet<String>();
+                var opposite=new HashSet<String>();
+                for(String row:Data.words.getOrDefault(base,List.of())){
+                    var fields=row.split("\t",-1);
+                    if(fields[0].equals(noun?"n":"v"))Collections.addAll(pos,fields[1].split("\\|"));
+                    if(fields[0].equals(noun?"v":"n"))Collections.addAll(opposite,fields[1].split("\\|"));
+                }
+                var supported=options.stream().filter(pos::contains).toList();
+                // Missing POS metadata is not evidence that a gloss is incompatible.
+                if(supported.size()==1&&opposite.contains(exact)&&!supported.contains(exact))
+                    return new Answer(supported.get(0),options);
+                if(exact.isEmpty()&&!supported.isEmpty()){
+                    var ordered=new LinkedHashSet<>(supported);
+                    ordered.addAll(options);
+                    return new Answer(String.join(", ",ordered.stream().limit(2).toList()),List.copyOf(ordered));
+                }
+            }
+            if(!exact.isEmpty())return new Answer(exact);
             return new Answer(String.join(", ",options.subList(0,2)),options);
         }
+        if(!exact.isEmpty())return new Answer(exact);
         if(plural.containsKey(word))return new Answer(plural.get(word));
         List<String> senses=null;
         String lemma=word;
@@ -103,8 +149,6 @@ final class Lexicon {
         }
         if(senses==null||lemma.isBlank())return new Answer("");
         context.remove(lemma);context.remove(word);
-        boolean verb=(" "+sentence+" ").matches(".*\\b(to|can|will|could|should|would|must|don't|didn't|they|we|you|i) "+java.util.regex.Pattern.quote(word)+" .*");
-        boolean noun=(" "+sentence+" ").matches(".*\\b(a|an|the|my|his|her|your|our|their|this|that) "+java.util.regex.Pattern.quote(word)+" .*");
         int best=-1;var choices=new LinkedHashSet<String>();
         var candidates=new LinkedHashSet<String>();
         for(String entry:senses){

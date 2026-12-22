@@ -9,8 +9,10 @@ record Revision(float[] audio,List<Line> lines) {
         "zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen",
         "fifteen","sixteen","seventeen","eighteen","nineteen","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety",
         "hundred","thousand","million","billion");
+    private static final Set<String> NEGATIONS=Set.of("nicht","nie","niemals","niemand","nichts","kein","keine",
+        "keinen","keinem","keiner","keines","ohne","안","못","아니","없다","않다");
     private static List<String> protectedWords(String text){
-        return Arrays.stream(text.split(" ")).map(Study::key).filter(w->w.endsWith("n't")||SENSITIVE.contains(w)
+        return Arrays.stream(text.split(" ")).map(Study::key).filter(w->w.endsWith("n't")||SENSITIVE.contains(w)||NEGATIONS.contains(w)
             ||w.chars().anyMatch(Character::isDigit)).toList();
     }
     static boolean safe(String before,String after){
@@ -21,7 +23,8 @@ record Revision(float[] audio,List<Line> lines) {
         var original=before.split(" ");
         for(int i=1;i<original.length;i++){
             String w=original[i];
-            if(w.matches("[A-Z][a-z]+[.,!?]?")&&!Captions.stop(original[i-1])&&!keys.contains(Study.key(w)))return false;
+            if(w.matches("[A-Z][a-z]+[.,!?]?")&&!Captions.stop(original[i-1])&&!keys.contains(Study.key(w))
+                    &&(i>=keys.size()||!keys.get(i).startsWith(Study.key(w))))return false;
         }
         return true;
     }

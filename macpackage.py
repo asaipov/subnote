@@ -42,6 +42,15 @@ def bundle(src):
  if args:run('install_name_tool',*args,target)
  sign(target)
 for name in ['SubnoteSpeech','SubnoteCapture','SubnoteBridge']:bundle(root/'bin'/'macos-arm64'/name)
+opus=root/'bin/macos-arm64/SubnoteOpus'
+model=root/'translation/ru'
+if opus.is_file() or model.is_dir():
+ for filename in ['SubnoteOpus','libctranslate2.4.dylib']:
+  copy(opus.parent/filename,bin)
+  sign(bin/filename)
+ sh.copytree(model,res/'translation/ru')
+ for filename in ['config.json','model.bin','shared_vocabulary.json','source.spm','target.spm']:
+  if not (res/'translation/ru'/filename).is_file():raise ValueError('Missing OPUS-MT '+filename)
 vad=root/'bin/macos-arm64/ggml-silero-v6.2.0.bin'
 if vad.is_file():
  if hashlib.sha256(vad.read_bytes()).hexdigest()!='2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987':

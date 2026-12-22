@@ -1,0 +1,11 @@
+--- opus.cpp
++++ mtbeam.cpp
+@@ -25,7 +25,7 @@
+         options.disable_unk = true;
+         std::string line;
+         while (std::getline(std::cin, line)) {
+-            std::string answer;
++            options.beam_size = line.at(0) - 48; line.erase(0,1); std::string answer;
+             std::vector<std::string> tokens;
+             if (!line.empty() && line.size() <= 1000 && src.Encode(line, &tokens).ok() &&
+                 !tokens.empty() && tokens.size() <= 510) {
