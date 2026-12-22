@@ -36,6 +36,7 @@ public class Tests {
             try{
                 Study.save(card,(op,params)->{
                     if(op.equals("modelNames"))return List.of("Subnote EN-RU");
+                    if(op.equals("findNotes"))return List.of();
                     if(duplicate&&op.equals("addNote"))throw new IOException("duplicate");
                     return null;
                 });throw new AssertionError();
@@ -52,7 +53,7 @@ public class Tests {
         Arrays.fill(block,0.2f);
         for(int i=0;i<20000;i++)chunks.add(block);
         portable();
-        Interaction.run();DeckTest.run();QuickTest.run(); AccuracyTest.run();AppearanceTest.run();OverlayTest.run();QualityTest.run();
+        LanguageTest.run();UniversalTest.run();GeneralizationTest.run();AlignmentTest.run();RecoveryTest.run();Interaction.run();DeckTest.run();QuickTest.run(); AccuracyTest.run();AppearanceTest.run();OverlayTest.run();QualityTest.run();
         AudioPipelineTest.run();LiveSessionTest.run();CaptionTests.run();StreamTest.run();StreamingTest.run();LiveQualityTest.run();ContextQualityTest.run();StreamingSpeedTest.run();
         System.out.println("OK: "+checks+" checks + 600 seconds of chunking");
         if(args.length>0&&!Nemotron.available())voice(args[0]);

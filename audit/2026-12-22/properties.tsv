@@ -1,0 +1,10 @@
+property	total	observed_true
+selection_after_insert.no_silent_substitution	500	0
+selection.correct_second_occurrence	500	500
+whole_token.not_repeated_inside_longer_token	500	0
+expansion.one	500	500
+expansion.middle	2040	0
+expansion.missing_one	500	500
+chunk.byte_limit	500	500
+chunk.no_character_loss	500	500
+key.canonically_equivalent	100	0

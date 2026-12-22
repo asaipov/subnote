@@ -8,6 +8,31 @@ import java.nio.file.*;
 
 final class Review {
     final Deck db;
+    private static final java.util.concurrent.ExecutorService storage=
+        java.util.concurrent.Executors.newSingleThreadExecutor(job->{
+            var worker=new Thread(job,"Subnote review storage");worker.setDaemon(true);return worker;
+        });
+    private int revision;
+    private <T> void query(java.util.concurrent.Callable<T> work,java.util.function.Consumer<T> show){
+        int request=++revision;
+        storage.execute(()->{
+            try{
+                T result=work.call();
+                SwingUtilities.invokeLater(()->{
+                    if(revision!=request)return;
+                    show.accept(result);body.revalidate();body.repaint();
+                });
+            }catch(Exception e){
+                SwingUtilities.invokeLater(()->{if(revision==request){if("saving".equals(screen))overview();fail(e);}});
+            }
+        });
+    }
+    private record Summary(java.util.Map<String,int[]> counts,int pending,int unfinished){}
+    private record Session(List<Deck.Entry> data,int[] counts,long now){}
+    private Session session(String deck)throws Exception{
+        var data=db.first(deck);long now=System.currentTimeMillis();
+        return new Session(data,db.counts(deck,now),now);
+    }
     String name;
     JDialog window;
     final JPanel root=Surface.card(Surface.paper,20,new BorderLayout());
@@ -24,9 +49,11 @@ final class Review {
     int[] counts;
     String screen;
     final JButton[] nav=new JButton[4];
-    Review(JFrame parent,Deck db,String name){
+    Review(JFrame parent,Deck db,String name){this(parent,db,name,false);}
+    Review(JFrame parent,Deck db,String name,boolean study){
         this(db,name);window=Surface.dialog(parent,"Карточки Subnote",root,764,508);
-        try{window.setVisible(true);}finally{wake.stop();}
+        if(study)study();
+        try{window.setVisible(true);}finally{revision++;wake.stop();}
     }
     Review(Deck db,String name){
         this.db=db;this.name=name;wake.setRepeats(false);
@@ -49,9 +76,9 @@ final class Review {
         Surface.key(root,"E",()->{if(current!=null)editor(current);});
         decks();
     }
-    void close(){wake.stop();if(window!=null)window.dispose();}
+    void close(){revision++;wake.stop();if(window!=null)window.dispose();}
     void page(String id,int active){
-        screen=id;wake.stop();current=null;plans=null;body.removeAll();
+        revision++;screen=id;wake.stop();current=null;plans=null;body.removeAll();
         for(int i=0;i<nav.length;i++)nav[i].setSelected(i==active);
         body.revalidate();body.repaint();
     }
@@ -94,27 +121,46 @@ final class Review {
     }
     void decks(){
         page("decks",0);root.setFocusable(true);root.requestFocusInWindow();
-        try{
-            var names=db.names();if(!names.contains(name))names.add(0,name);
+        query(()->new Summary(db.counts(System.currentTimeMillis()),db.pending(),db.unfinished()),summary->{
+            var sums=summary.counts();var names=new java.util.ArrayList<>(sums.keySet());if(!names.contains(name))names.add(0,name);
             var head=Surface.strip(10,14,2);head.add(heading("Колода"));head.add(numbers(null),BorderLayout.EAST);body.add(head,BorderLayout.NORTH);
-            var list=Surface.stack();long now=System.currentTimeMillis();
+            var list=Surface.stack();
             for(String deck:names){
-                var data=db.list(deck);
                 var b=Surface.button("",false,()->{name=deck;overview();});b.setLayout(new BorderLayout());
                 b.setBackground(Surface.tile);b.setSelected(deck.equals(name));b.setToolTipText(deck);
                 b.getAccessibleContext().setAccessibleName(deck);b.add(Surface.label(deck,16,Surface.ink,true));
-                b.add(numbers(counts(data,now)),BorderLayout.EAST);Surface.put(list,b,56,6);
+                b.add(numbers(sums.getOrDefault(deck,new int[3])),BorderLayout.EAST);Surface.put(list,b,56,6);
             }
             body.add(scroll(list));
             var bottom=Surface.strip(12,0,0);
-            bottom.add(Surface.label("На этом устройстве",13,Surface.muted,false));
+            int pending=summary.pending();
+            if(pending==0&&summary.unfinished()==0)bottom.add(Surface.label("На этом устройстве",13,Surface.muted,false));
+            else{
+                String label=summary.unfinished()>0?"Уточнить перевод · "+summary.unfinished():"Повторить отправку в Anki · "+pending;
+                var retry=Surface.button(label,false,()->{});
+                retry.addActionListener(event->{
+                    retry.setEnabled(false);
+                    Media.work.execute(()->{
+                        try{
+                            if(summary.unfinished()>0){
+                                try(var tx=new Translations()){db.retryContexts(tx);}
+                            }else db.retry(Study::anki);
+                        }
+                        catch(Exception ex){SwingUtilities.invokeLater(()->fail(ex));}
+                        finally{SwingUtilities.invokeLater(()->{if("decks".equals(screen))decks();});}
+                    });
+                });
+                bottom.add(retry);
+            }
             bottom.add(Surface.button("Экспорт TSV",false,this::export),BorderLayout.EAST);body.add(bottom,BorderLayout.SOUTH);
-        }catch(Exception e){fail(e);}
+        });
     }
     void overview(){
         page("overview",0);root.setFocusable(true);root.requestFocusInWindow();
-        try{
-            var data=db.list(name);long now=System.currentTimeMillis();counts=counts(data,now);
+        counts=null;
+        String deck=name;
+        query(()->session(deck),result->{
+            var data=result.data();long now=result.now();counts=result.counts();
             var list=Surface.stack();list.add(Box.createVerticalStrut(54));
             Surface.put(list,Surface.center(name,26,Surface.ink,true),45,17);
             for(int i=0;i<3;i++){
@@ -135,14 +181,16 @@ final class Review {
                 }
             }
             body.add(list);
-        }catch(Exception e){fail(e);}
+        });
     }
     void study(){
-        try{
-            var data=db.list(name);long now=System.currentTimeMillis();
-            if(data.isEmpty()||data.get(0).due()>now){overview();return;}
-            page("question",-1);counts=counts(data,now);current=data.get(0);card();
-        }catch(Exception e){fail(e);}
+        page("loading",-1);
+        String deck=name;
+        query(()->session(deck),result->{
+            var data=result.data();
+            if(data.isEmpty()||data.get(0).due()>result.now()){overview();return;}
+            page("question",-1);counts=result.counts();current=data.get(0);card();
+        });
     }
     void answer(){
         if(!"question".equals(screen))return;
@@ -152,7 +200,9 @@ final class Review {
     }
     void grade(int rating){
         if(!"answer".equals(screen))return;
-        try{db.commit(plans[rating],Instant.now());study();}catch(Exception e){fail(e);overview();}
+        var plan=plans[rating];var clicked=Instant.now();
+        page("saving",-1);
+        query(()->{db.commit(plan,clicked);return true;},ok->study());
     }
     static String interval(Duration time){
         long minutes=Math.max(1,Math.round(time.toMillis()/60000.));
@@ -222,7 +272,14 @@ final class Review {
         }
         var save=Surface.button(entry==null?"Добавить":"Сохранить",true,()->{
             var card=new Study.Card(fields[0].getText().strip(),fields[1].getText().strip(),fields[2].getText().strip(),fields[3].getText().strip(),name);
-            try{if(entry==null)db.save(card,Deck.Target.LOCAL,Study::anki);else db.edit(entry,card);browse();}catch(Exception e){fail(e);}
+            String deck=card.deck();
+            query(()->{
+                if(entry==null){
+                    var language=java.util.Arrays.stream(VideoLanguage.values()).filter(l->l.deck.equals(deck)).findFirst().orElse(VideoLanguage.EN);
+                    db.save(card,Deck.Target.LOCAL,Study::anki,language,true);
+                }else db.edit(entry,card);
+                return true;
+            },ok->browse());
         });
         var row=Surface.row(20);row.add(Surface.button("Отмена",false,this::decks));row.add(save);
         body.add(form);body.add(row,BorderLayout.SOUTH);fields[0].requestFocusInWindow();
@@ -230,36 +287,69 @@ final class Review {
     void browse(){
         page("browse",2);
         try{
-            var data=db.list(name);var header=Surface.strip(12,0,12);
+            var header=Surface.strip(12,0,12);
             var search=Surface.field("");search.setColumns(15);search.setToolTipText("Поиск по слову, переводу и примеру");
-            header.add(Surface.label(name+"   ·   "+data.size(),16,Surface.ink,true));header.add(search,BorderLayout.EAST);
-            var list=Surface.stack();var pane=scroll(list);body.add(header,BorderLayout.NORTH);body.add(pane);
-            Runnable filter=()->{
-                list.removeAll();String q=Study.clean(search.getText()).toLowerCase(java.util.Locale.ROOT);
-                for(var entry:data){
-                    var c=entry.card();
-                    if(!(c.word()+" "+c.meaning()+" "+c.sentence()).toLowerCase(java.util.Locale.ROOT).contains(q))continue;
-                    var b=Surface.button("",false,()->editor(entry));b.setLayout(new GridLayout(1,2,10,0));
-                    b.setToolTipText("Редактировать");b.setBackground(Surface.tile);
-                    b.add(Surface.label(c.word(),15,Surface.ink,true));b.add(Surface.label(c.meaning(),15,Surface.muted,false));
-                    Surface.put(list,b,43,4);
+            var title=Surface.label(name,16,Surface.ink,true);
+            header.add(title);header.add(search,BorderLayout.EAST);
+            var list=new JList<Deck.Entry>();list.setFixedCellHeight(47);list.setFixedCellWidth(560);
+            list.setBackground(Surface.paper);list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            var cell=Surface.panel(new GridLayout(1,2,10,0));
+            var word=Surface.label("",15,Surface.ink,true);var gloss=Surface.label("",15,Surface.muted,false);
+            cell.add(word);cell.add(gloss);cell.setOpaque(true);cell.setBorder(new EmptyBorder(0,12,0,12));
+            list.setCellRenderer((view,entry,i,selected,focus)->{
+                word.setText(entry.card().word());gloss.setText(entry.card().meaning());
+                cell.setBackground(selected?Surface.wash:Surface.tile);return cell;
+            });
+            list.addMouseListener(new java.awt.event.MouseAdapter(){
+                public void mouseClicked(java.awt.event.MouseEvent e){
+                    int i=list.locationToIndex(e.getPoint());
+                    if(i>=0&&list.getCellBounds(i,i).contains(e.getPoint()))editor(list.getModel().getElementAt(i));
                 }
-                list.revalidate();list.repaint();pane.getVerticalScrollBar().setValue(0);
-            };
+            });
+            Surface.key(list,"ENTER",()->{if(list.getSelectedValue()!=null)editor(list.getSelectedValue());});
+            var pane=scroll(list);body.add(header,BorderLayout.NORTH);body.add(pane);
+            class Results {
+                List<Deck.Entry> data=List.of();
+                int generation;
+                void filter(){
+                    String q=Study.clean(search.getText()).toLowerCase(java.util.Locale.ROOT);
+                    var rows=data;int id=++generation;
+                    Media.work.execute(()->{
+                        var filtered=rows.stream().filter(entry->{
+                            var c=entry.card();
+                            return q.isEmpty()||(c.word()+" "+c.meaning()+" "+c.sentence()).toLowerCase(java.util.Locale.ROOT).contains(q);
+                        }).toArray(Deck.Entry[]::new);
+                        SwingUtilities.invokeLater(()->{
+                            if(id!=generation||pane.getParent()!=body)return;
+                            title.setText(name+"   ·   "+filtered.length);
+                            list.setListData(filtered);pane.getVerticalScrollBar().setValue(0);
+                        });
+                    });
+                }
+            }
+            var results=new Results();String deck=name;
+            Media.work.execute(()->{
+                try{
+                    var data=db.list(deck);
+                    SwingUtilities.invokeLater(()->{if(pane.getParent()==body){results.data=data;results.filter();}});
+                }catch(Exception e){SwingUtilities.invokeLater(()->{if(pane.getParent()==body)fail(e);});}
+            });
+            var debounce=new Timer(110,e->results.filter());debounce.setRepeats(false);
+            Runnable filter=debounce::restart;
             search.getDocument().addDocumentListener(new javax.swing.event.DocumentListener(){
                 public void changedUpdate(javax.swing.event.DocumentEvent e){filter.run();}
                 public void insertUpdate(javax.swing.event.DocumentEvent e){filter.run();}
                 public void removeUpdate(javax.swing.event.DocumentEvent e){filter.run();}
             });
-            filter.run();var row=Surface.row(16);row.add(Surface.label("Нажмите на слово для правки",13,Surface.muted,false));
+            var row=Surface.row(16);row.add(Surface.label("Нажмите на слово для правки",13,Surface.muted,false));
             row.add(Surface.button("Экспорт TSV",false,this::export));body.add(row,BorderLayout.SOUTH);search.requestFocusInWindow();
         }catch(Exception e){fail(e);}
     }
     void stats(){
         page("stats",3);
-        try{
+        String deck=name;
+        query(()->db.grades(deck,LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()),grades->{
             var list=Surface.stack();Surface.put(list,heading(name),58,10);
-            int[] grades=db.grades(name,LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli());
             int sum=java.util.Arrays.stream(grades).sum();
             Surface.put(list,Surface.label("Ответов сегодня   ·   "+sum,18,Surface.muted,true),38,14);
             for(int i=0;i<4;i++){
@@ -268,11 +358,16 @@ final class Review {
                 Surface.put(list,r,49,6);
             }
             body.add(list);
-        }catch(Exception e){fail(e);}
+        });
     }
     void export(){
         var dialog=new JFileChooser();dialog.setSelectedFile(new java.io.File("Subnote.tsv"));
-        if(dialog.showSaveDialog(window)==JFileChooser.APPROVE_OPTION)try{db.export(name,dialog.getSelectedFile().toPath());}
-        catch(Exception e){fail(e);}
+        if(dialog.showSaveDialog(window)==JFileChooser.APPROVE_OPTION){
+            var path=dialog.getSelectedFile().toPath();var deck=name;
+            storage.execute(()->{
+                try{db.export(deck,path);}
+                catch(Exception e){SwingUtilities.invokeLater(()->fail(e));}
+            });
+        }
     }
 }

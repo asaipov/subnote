@@ -114,6 +114,49 @@ final class Captions {
     static boolean clause(String word){return stop(word)||word.matches(".*[,;:]$");}
     List<Long> ids(){return List.copyOf(history.keySet());}
     String line(long id){return history.getOrDefault(id,"");}
+    private record Growth(int index,String before,String after){}
+    private final Map<Long,Set<Growth>> completed=new HashMap<>();
+    record Anchor(long id,int index,int count,String selected,String prefix){}
+    Anchor locate(String shown,int start,int end){
+        String visible=body.text();
+        if(!shown.equals(visible)&&!(shown.startsWith(visible+" ")&&end<=visible.length()))return null;
+        int offset=0;
+        Token first=null,last=null;
+        for(var t:body){
+            if(offset<end&&offset+t.word.length()>start){
+                if(first==null)first=t;
+                last=t;
+            }
+            offset+=t.word.length()+1;
+        }
+        if(first==null||last.id!=first.id)return null;
+        var selected=new StringJoiner(" ");
+        var prefix=new StringJoiner(" ");
+        for(var t:body)if(t.id==first.id){
+            if(t.index<first.index)prefix.add(t.word);
+            else if(t.index<=last.index)selected.add(t.word);
+        }
+        return new Anchor(first.id,first.index,last.index-first.index+1,selected.toString(),prefix.toString());
+    }
+    Study.Selection selection(Anchor anchor,VideoLanguage language){
+        String line=line(anchor.id());String[] words=line.split(" ");
+        if(anchor.index()+anchor.count()>words.length)return null;
+        String[] clicked=anchor.selected().split(" ");
+        String[] before=anchor.prefix().isEmpty()?new String[0]:anchor.prefix().split(" ");
+        for(int i=0;i<before.length;i++)
+            if(!Study.key(before[i]).equals(Study.key(words[anchor.index()-before.length+i])))return null;
+        for(int i=0;i<clicked.length;i++){
+            String old=Study.key(clicked[i]),candidate=Study.key(words[anchor.index()+i]);
+            if(old.equals(candidate))continue;
+            if(old.isEmpty()||!candidate.startsWith(old)||!completed.getOrDefault(anchor.id(),Set.of())
+                    .contains(new Growth(anchor.index()+i,old,candidate)))return null;
+        }
+        int start=0;
+        for(int i=0;i<anchor.index();i++)start+=words[i].length()+1;
+        int end=start;
+        for(int i=0;i<anchor.count();i++)end+=words[anchor.index()+i].length()+1;
+        return Study.select(line,start,end-1,language);
+    }
     String transcript(){return String.join("\n",history.values());}
     void accept(Event event,long now){accept(event,now,now);}
     void accept(Event event,long now,long sent){
@@ -121,8 +164,25 @@ final class Captions {
         if(event.revision){
             if(Revision.safe(history.getOrDefault(event.segment,""),words)){
                 String old=history.replace(event.segment,words);
+                completed.remove(event.segment);
                 if(Speech.wordCount(old)==Speech.wordCount(words)){
                     String[] parts=words.split(" ");
+                    String[] original=old.split(" ");
+                    var confirmed=new HashSet<Growth>();
+                    for(int i=0;i<original.length;i++){
+                        String a=Study.key(original[i]),b=Study.key(parts[i]);
+                        if(a.isEmpty()||a.equals(b)||!b.startsWith(a))continue;
+                        // A shared prefix alone cannot establish that an interior
+                        // token grew. Require overlapping audio at that position.
+                        if(i+1<parts.length){
+                            var earlier=times(event.segment);
+                            if(earlier.size()!=parts.length||event.spans.size()!=parts.length)continue;
+                            var src=earlier.get(i);var dst=event.spans.get(i);
+                            if(src.start()>=dst.end()||src.end()<=dst.start())continue;
+                        }
+                        confirmed.add(new Growth(i,a,b));
+                    }
+                    if(!confirmed.isEmpty())completed.put(event.segment,confirmed);
                     correct(pending,event.segment,parts);
                     for(var line:pages)correct(line,event.segment,parts);
                     if(track)correct(body,event.segment,parts);

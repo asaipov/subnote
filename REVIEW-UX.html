@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subnote · От слова до карточки</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#201d34;background:#f6f5f9;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{width:min(980px,94%);margin:38px auto}
+header,footer,.bar,.actions,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small,.small{font-size:13px}
+h1{font-size:clamp(28px,5vw,46px);line-height:1.04;letter-spacing:-.04em;margin:28px 0 12px}
+h2{font-size:19px;letter-spacing:-.02em;margin:0}
+p{margin:8px 0 18px;color:#625d77;max-width:780px}
+header{color:#675c98;font-size:13px;font-weight:650}
+button,input{font:inherit;border:0;border-radius:12px;padding:10px 15px}
+button{color:inherit;background:#e8e4f2;cursor:pointer;font-weight:600}
+button:hover{filter:brightness(.93)}
+button:focus-visible,input:focus-visible{outline:3px solid #8a73ec;outline-offset:3px}
+#stage{min-height:426px;position:relative;background:radial-gradient(ellipse at 87% 14%,#685074 0,transparent 50%),radial-gradient(ellipse at 1% 71%,#414067 0,transparent 66%),#181728;border-radius:26px;padding:24px;color:white;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 12px 30px #29223f18}
+#stage .top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;color:#e3def3;font-size:13px}
+#stage button{background:#ffffff18}
+#stage .prime{background:#d6c9ff;color:#241e39}
+#stage .bar{margin:10px auto 0;padding:6px;background:#100f20ac;justify-content:center;border-radius:18px}
+.bar button{font-size:14px}
+#sub{font-size:clamp(21px,4vw,36px);font-weight:620;text-align:center;text-wrap:balance;margin:22px 0 18px;line-height:1.7}
+#stage #sub button{color:#fff;font-size:inherit;line-height:1.15;background:#c6a9ff38;padding:3px 6px;border-bottom:2px solid #d5c6ff;border-radius:8px}
+#stage #sub button:hover{background:#977bd0aa}
+#slot{display:grid;align-items:center;justify-items:center;min-height:192px}
+.panel{width:min(520px,100%);background:#201f32f7;border:1px solid #ffffff38;padding:16px 18px;border-radius:19px;box-shadow:0 14px 28px #100f2044}
+#slot .hint{color:#e0d9f5;text-align:center;font-size:15px;max-width:360px;line-height:1.55}
+.panel p{color:#d2cde6;font-size:15px;margin:6px 0 12px}
+.panel input{width:100%;margin:7px 0 0;background:#ffffff0d;font-size:20px;font-weight:600;color:white;padding:5px 8px}
+.panel .actions button,.line button{font-size:14px;padding:7px 12px}
+#langs button{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;align-items:center;margin-top:8px;font-size:15px}
+#langs small{font-weight:450;text-align:right}
+#slot .muted{color:#c1b9dd}
+#stage .close{background:transparent;padding:0 5px}
+footer{padding:18px 0;font-size:14px;color:#5a536d}
+#saved li{padding:8px 12px;background:white;margin:5px 0;border-radius:8px;list-style:none}
+#saved{padding:0}
+aside{border-top:1px solid #ddd9e8;padding-top:20px}
+@media(max-width:550px){#stage{padding:14px}main{margin:16px auto}button{padding:9px 10px}.panel{padding:14px}#slot{min-height:228px}.bar{gap:4px}small{font-size:12px}}
+</style>
+<main>
+<header><span>SUBNOTE　/　ПРОТОТИП</span><button id="restart">Начать заново</button></header>
+<h1>От слова до карточки</h1>
+<p>Нажми на выделение, проверь значение и сохрани. Чтобы увидеть другой пример, смени язык внизу. Здесь показано, как мог бы работать плеер с управлением паузой.</p>
+<section id="stage" aria-label="Демонстрация просмотра">
+<div class="top"><span id="state" aria-live="polite"></span><span id="count"></span></div>
+<div id="slot" aria-live="polite"></div>
+<div><div id="sub"></div>
+<div class="bar"><button id="language" aria-label="Сменить язык видео"></button><button id="play"></button><button id="history">История</button></div></div>
+</section>
+<footer><span id="guide"></span><span>Esc — закрыть　·　⌘ / Ctrl + Enter — сохранить</span></footer>
+<aside><h2>Пробная колода</h2><ul id="saved"></ul><p class="small">Макет использует подготовленные примеры. Кнопки имитируют установку и управление видео. Данные живут только на этой странице. Подключения к плееру, моделям и Anki нет.</p></aside>
+</main>
+<script>
+const samples=[
+ {id:'DE',name:'Немецкий',deck:'Deutsch',a:'Du bist ',word:'am Zug',b:'.',value:'твой ход',ru:'Твой ход.',other:'В другом контексте «der Zug» — поезд.'},
+ {id:'EN',name:'Английский',deck:'English',a:"You don’t have to ",word:'make up',b:' an excuse.',value:'придумывать',ru:'Тебе не нужно придумывать оправдание.',other:'В другом контексте «make up» — помириться.'},
+ {id:'KO',name:'Корейский',deck:'한국어',a:'밖에 ',word:'눈이',b:' 많이 와요.',value:'снег',ru:'На улице идёт сильный снег.',other:'В другом контексте «눈» — глаз.'}
+];
+const el=id=>document.getElementById(id);
+let idx,playing,owned,view,installed,deck,historyIds,drafts;
+function element(tag,text,cls=''){let e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
+function btn(text,act,cls=''){const b=element('button',text,cls);b.onclick=act;return b}
+function panel(title){
+ const card=element('div','','panel'),row=element('div','','line');
+ let close=btn('✕',()=>{view='';owned=false;draw()},'close');close.setAttribute('aria-label','Закрыть');
+ row.append(element('strong',title),close);card.append(row);el('slot').append(card);return card
+}
+function reset(){idx=0;playing=true;owned=false;view='';installed=new Set([0,1]);deck=new Map();drafts=new Map();historyIds=new Set([0]);draw()}
+function pick(){if(playing){owned=true;playing=false}view='card';draw();el('save').focus({preventScroll:true})}
+function save(){
+ if(view!=='card')return;
+ const x=samples[idx],inp=el('meaning'),value=inp.value.trim();
+ if(!value){inp.focus();return}
+ deck.set(idx,value);drafts.delete(idx);
+ if(owned)playing=true;
+ owned=false;view='saved';draw()
+}
+function choose(i){
+ if(!installed.has(i)){view='install';draw();return}
+ if(i!==idx){owned=false;idx=i;historyIds.add(i)}
+ view='';draw()
+}
+function draw(){
+ const x=samples[idx],slot=el('slot');slot.replaceChildren();
+ el('state').textContent=playing?'▶  Идёт просмотр':owned?'Ⅱ  Subnote поставил видео на паузу':'Ⅱ  Видео на паузе';
+ el('count').textContent='В колоде · '+deck.size;
+ el('language').textContent=x.id+' ▾';
+ el('play').textContent=playing?'Пауза':'Продолжить';
+ el('sub').replaceChildren(document.createTextNode(x.a),btn(x.word,pick),document.createTextNode(x.b));
+ el('guide').textContent=view==='card'?'Проверь значение. Его можно исправить.':view==='saved'?'Карточка сохранена. Попробуй другой язык.':'Нажми на выделение или выбери язык.';
+ if(view==='card'){
+  let card=panel(x.word+' → русский');
+  let input=element('input','');input.id='meaning';input.value=drafts.get(idx)??deck.get(idx)??x.value;input.setAttribute('aria-label','Значение в этой фразе');
+  input.oninput=()=>drafts.set(idx,input.value);
+  const a=element('div','','actions'),s=btn(deck.has(idx)?(owned?'Обновить и продолжить':'Обновить'):owned?'Сохранить и продолжить':'Сохранить',save,'prime');s.id='save';
+  a.append(s,element('small',x.deck+' · Subnote','muted'));
+  let hint=element('details','');hint.append(element('summary','Другой смысл'),element('small',x.other));hint.className='small';
+  card.append(input,element('p',x.ru),a,hint)
+ }else if(view==='langs'||view==='history'){
+  const c=panel(view==='langs'?'Язык видео':'История · '+x.name);c.id='langs';
+  if(view==='langs')samples.forEach((s,i)=>{const b=btn(s.name,()=>choose(i));b.append(element('small',i===idx?'✓':installed.has(i)?'Выбрать':'Установить · 84 МБ'));c.append(b)});
+  else if(historyIds.has(idx))c.append(btn(x.a+x.word+x.b,pick))
+ }else if(view==='install'){
+  const c=panel('Корейский → русский');
+  c.append(element('p','Общая модель речи уже есть. Для перевода нужен пакет на 84 МБ.'),btn('Установить и смотреть',()=>{installed.add(2);playing=true;choose(2)},'prime'))
+ }else slot.append(element('div',view==='saved'?'✓  Сохранено в '+x.deck:playing?'Подсветка показывает, какое выражение попадёт в карточку.':'Видео осталось на паузе. Нажми «Продолжить», когда будешь готов.','hint'));
+ const list=el('saved');list.replaceChildren();deck.forEach((t,i)=>list.append(element('li',samples[i].id+'　'+samples[i].word+'  →  '+t)));
+ if(!deck.size)list.append(element('li','Здесь появятся сохранённые слова и выражения.'))
+}
+el('restart').onclick=reset;
+el('language').onclick=()=>{view=view==='langs'?'':'langs';draw()};
+el('history').onclick=()=>{view=view==='history'?'':'history';draw()};
+el('play').onclick=()=>{playing=!playing;owned=false;view='';draw()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){view='';owned=false;draw()}if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();save()}});
+reset();
+</script>
+</html>

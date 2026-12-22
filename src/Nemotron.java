@@ -9,7 +9,7 @@ import java.util.function.*;
 // Incremental transducer. Keep an unfinished SentencePiece word private until
 // the next boundary or a sustained pause. No Python or network at runtime.
 final class Nemotron implements AutoCloseable {
-    private static final String[] FILES={"encoder.int8.onnx","decoder.int8.onnx","joiner.int8.onnx","tokens.txt"};
+    static final String[] FILES={"encoder.int8.onnx","decoder.int8.onnx","joiner.int8.onnx","tokens.txt"};
     private static final String[] SHA={
         "71111f61b18e1e65e01e369434a5c0434868d2f44892742ae54240600c681209",
         "0be9702c2f427a2b6bb241d298e0d3836a558de1f5b9fd3018f1cce6e2b3fa98",
@@ -34,12 +34,29 @@ final class Nemotron implements AutoCloseable {
     private final DataInputStream input;
     private final OutputStream output;
     private final boolean verify;
-    private final Config config;
+    private Config config;
+    private boolean streamLanguage;
+    boolean reuse(Config next,AudioProfile profile)throws Exception{
+        if(!streamLanguage||!profile.equals(audio)||config.language()==VideoLanguage.EN||
+                next.language()==VideoLanguage.EN||!config.forLanguage(next.language()).equals(next))return false;
+        byte[] code=next.language().code.getBytes(StandardCharsets.US_ASCII);
+        if(code.length<2||code.length>16)return false;
+        if(!"ok".equals(exchange(code,code.length,0x20000000|code.length)))return false;
+        config=next;
+        return true;
+    }
+    boolean alive(){return worker.isAlive();}
     private boolean used;
     private final AudioProfile audio;
     private final AudioStats stats;
     static boolean nbestAvailable(){return Files.isRegularFile(folder().resolve("nbest-v1"));}
-    record Config(boolean beam,String terms,boolean verify,boolean context,boolean topics,boolean fp16){
+    record Config(boolean beam,String terms,boolean verify,boolean context,boolean topics,boolean fp16,VideoLanguage language){
+        Config(boolean beam,String terms,boolean verify,boolean context,boolean topics,boolean fp16){
+            this(beam,terms,verify,context,topics,fp16,VideoLanguage.EN);
+        }
+        Config forLanguage(VideoLanguage lang){
+            return lang==VideoLanguage.EN?this:new Config(beam,"",false,context,false,false,lang);
+        }
         Config(boolean beam,String terms,boolean verify,boolean context,boolean topics){
             this(beam,terms,verify,context,topics,false);
         }
@@ -51,9 +68,11 @@ final class Nemotron implements AutoCloseable {
                 prefs.getBoolean("nemoVerify",false),prefs.getBoolean("nemoContext",true),
                 prefs.getBoolean("nemoTopics",false),half);
         }
-        Config standard(boolean half){return new Config(beam,terms,verify,context,topics,half);}
+        Config standard(boolean half){return new Config(beam,terms,verify,context,topics,half,language);}
         static final Config DEFAULT=new Config(true,"");
         Config {
+            if(language!=VideoLanguage.EN&&(fp16||verify||topics||!terms.isBlank()))
+                throw new IllegalArgumentException("Для этого языка нужен профиль Nemotron 3.5");
             var unique=new LinkedHashSet<String>();
             for(String term:terms.split("[,;\\n]")){
                 var clean=term.strip().replaceAll("\\s+"," ");
@@ -76,16 +95,20 @@ final class Nemotron implements AutoCloseable {
     Nemotron(Config config,AudioProfile audio,AudioStats stats)throws Exception{
         this.config=config;this.audio=audio;this.stats=stats;
         verify=config.verify()&&nbestAvailable();
-        SpeechLanguage.complete("the"); // Warm the word boundary index while capture buffers audio.
+        boolean english=config.language()==VideoLanguage.EN;
+        Path models=english?folder():LanguagePacks.speech();
+        if(english)SpeechLanguage.complete("the"); // Warm the word boundary index while capture buffers audio.
         var cmd=new ArrayList<String>();
         cmd.add(Speech.find("SubnoteNemotron").toString());
         var files=config.fp16()?HALF:FILES;
-        var digests=config.fp16()?HALF_SHA:SHA;
+        var digests=english?(config.fp16()?HALF_SHA:SHA):LanguagePacks.ASR_SHA;
         for(int i=0;i<files.length;i++){
             String file=files[i];
-            if(!Model.matches(folder().resolve(file),digests[i]))
+            if(!Model.matches(models.resolve(file),digests[i])){
+                if(!english)LanguagePacks.damaged.add(models);
                 throw new IOException("SHA-256: "+file);
-            if(i<4)cmd.add(file);
+            }
+            if(i<4)cmd.add(models.resolve(file).toAbsolutePath().toString());
         }
         byte[] hints=config.hints();
         if((hints.length>0||config.topics())&&!Model.matches(folder().resolve("subnote.vocab"),
@@ -95,6 +118,10 @@ final class Nemotron implements AutoCloseable {
         var builder=new ProcessBuilder(cmd).directory(folder().toFile());
         var env=builder.environment();
         env.remove("SUBNOTE_NEMO_LANGUAGE");env.remove("SUBNOTE_LOW_MEMORY");env.remove("SUBNOTE_NBEST");
+        if(!english){
+            env.put("SUBNOTE_NEMO_LANGUAGE",config.language().code);
+            env.put("SUBNOTE_STREAM_LANGUAGE","1");
+        }
         if(verify)env.put("SUBNOTE_NBEST","1");
         Path memory=folder().resolve("subnote-memory.conf");
         if(audio.lowMemory()&&Files.isRegularFile(memory)&&Model.matches(memory,
@@ -107,7 +134,9 @@ final class Nemotron implements AutoCloseable {
                 output.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(hints.length).array());
                 output.write(hints);output.flush();
             }
-            if(!"ready".equals(Media.work.submit(this::read).get(25,TimeUnit.SECONDS)))throw new IOException("Nemotron");
+            String hello=Media.work.submit(this::read).get(25,TimeUnit.SECONDS);
+            streamLanguage="ready+language".equals(hello);
+            if(!streamLanguage&&!"ready".equals(hello))throw new IOException("Nemotron");
         }catch(Exception e){close();throw e;}
     }
     private String read()throws IOException{
@@ -142,7 +171,8 @@ final class Nemotron implements AutoCloseable {
         final LiveCheck check=new LiveCheck();
         final SpeechLanguage.Topic topic=new SpeechLanguage.Topic();
         int resets,replayed,updates;
-        boolean adaptive;
+        boolean adaptive,english=true;
+        int lead;
         List<String> active=List.of();
         private boolean rankedLine;
         private String visible="";
@@ -152,10 +182,39 @@ final class Nemotron implements AutoCloseable {
         // boundary when cumulative ASR re-alignment moves the original cursor.
         static boolean localPatch(String visible,String revised,long start,List<WordTimes.Span> candidate){
             if(visible.equals(revised)||!Revision.safe(visible,revised))return false;
-            if(start>=0&&!candidate.isEmpty()&&candidate.get(0).start()<start-1280)return false;
+            if(start>=0&&!candidate.isEmpty()&&Math.abs(candidate.get(0).start()-start)>1280)return false;
             return Speech.wordCount(visible)==Speech.wordCount(revised);
         }
         private String previousLine="";
+        private record Closed(long id,int from,int to,String text,long start,List<WordTimes.Span> original){}
+        // Correct an interior substitution only when both the acoustic interval and
+        // its neighbours still identify the same word. Refuse shifted alignments.
+        private static String reconcile(Closed line,List<String> words,List<WordTimes.Span> spans){
+            var original=line.text().split(" ");
+            int n=original.length;
+            if(n!=line.to()-line.from())return line.text();
+            var target=words.subList(line.from(),line.to());
+            if(line.original().size()!=n||spans.size()!=n)
+                return complete(line.text(),String.join(" ",target));
+            var patch=original.clone();
+            for(int i=0;i<n;i++){
+                String before=Study.key(original[i]),after=Study.key(target.get(i));
+                if(before.isEmpty()||after.isEmpty()||before.equals(after))continue;
+                var a=line.original().get(i);var b=spans.get(i);
+                if(Math.abs(a.start()-b.start())>1280||a.end()<=b.start()||b.end()<=a.start())continue;
+                boolean left=i>0&&Study.key(original[i-1]).equals(Study.key(target.get(i-1)));
+                boolean right=i+1<n&&Study.key(original[i+1]).equals(Study.key(target.get(i+1)));
+                if(i>0&&!left||i+1<n&&!right)continue;
+                if(after.startsWith(before)&&after.codePoints().allMatch(Character::isLetter)){
+                    if(line.from()+i+1<words.size()&&after.substring(before.length())
+                            .startsWith(Study.key(words.get(line.from()+i+1))))continue;
+                }else if(!left||!right||Math.abs(a.end()-b.end())>1280)continue;
+                patch[i]=target.get(i);
+            }
+            return String.join(" ",patch);
+        }
+        private final List<WordTimes.Span> publishedSpans=new ArrayList<>();
+        private final List<Closed> closedLines=new ArrayList<>();
         private List<String> carry=List.of();
         private int overlap,confirmedOverlap=-1;
         // A short allowlist excludes contractions, negations and ambiguous stems.
@@ -176,12 +235,12 @@ final class Nemotron implements AutoCloseable {
                     // Missing timings are possible when cues or punctuation were
                     // cleaned. Do not lose a whole speech turn waiting for them.
                     if(!end&&samples<overlap+16000)return keys.size();
-                    int limit=Math.min(12,keys.size());
-                    int anchor=0,best=0;
-                    for(int n=1;n<=limit;n++){
-                        int k=Math.min(n,carry.size());
-                        while(k>best&&!keys.subList(n-k,n).equals(carry.subList(carry.size()-k,carry.size())))k--;
-                        if(k>best){best=k;anchor=n;}
+                    // Without timings, only a contiguous suffix/prefix match can justify a cut.
+                    int anchor=0;
+                    for(int n=Math.min(carry.size(),keys.size());n>=2;n--){
+                        if(keys.subList(0,n).equals(carry.subList(carry.size()-n,carry.size()))){
+                            anchor=n;break;
+                        }
                     }
                     confirmedOverlap=anchor;
                     return anchor;
@@ -207,6 +266,26 @@ final class Nemotron implements AutoCloseable {
             return copied;
         }
 
+        // Only accept growth in the same slot. Never copy a neighbouring
+        // word, a replacement, a number, or an entire shifted hypothesis.
+        static String complete(String before,String after){
+            String[] a=before.split(" "),b=after.split(" ");
+            if(a.length!=b.length)return before;
+            for(int i=0;i<a.length;i++){
+                String stem=Study.key(a[i]),full=Study.key(b[i]);
+                if(stem.isEmpty()||full.length()<=stem.length()||!full.startsWith(stem)
+                        ||!stem.codePoints().allMatch(Character::isLetter)
+                        ||!full.codePoints().allMatch(Character::isLetter))continue;
+                if(i>0&&!Study.key(a[i-1]).equals(Study.key(b[i-1])))continue;
+                if(i+1<a.length&&!Study.key(a[i+1]).equals(Study.key(b[i+1])))continue;
+                // Interior words need acoustic evidence. A new suffix must not consume
+                // all or part of the next token, even across a syllable boundary.
+                if(i+1<a.length)continue;
+                if(i>0&&Study.key(a[i-1]).equals(full))continue;
+                a[i]=b[i];
+            }
+            return String.join(" ",a);
+        }
         private static boolean samePrefix(String old,String patch){
             var before=old.split(" ");
             var after=patch.split(" ");
@@ -228,26 +307,29 @@ final class Nemotron implements AutoCloseable {
                 var base=Speech.cleanHypothesis(Objects.toString(raw.get("text"),""));
                 var baseKeys=Arrays.stream(base.split(" ")).map(Study::key).toList();
                 int copied=Math.min(baseKeys.size(),Math.max(0,confirmedOverlap));
-                int locked=copied+Speech.Agreement.aligned(committed,baseKeys.subList(copied,baseKeys.size()));
+                int locked=copied+Hypotheses.aligned(committed,baseKeys.subList(copied,baseKeys.size()));
                 data=BeamRank.choose(raw,locked,check);
             }
             String text=Speech.cleanHypothesis(Objects.toString(data.get("text"),""));
             List<String> words=text.isEmpty()?List.of():Arrays.asList(text.split(" "));
             var keys=words.stream().map(Study::key).toList();
-            var timed=WordTimes.cleaned(text,data,origin,samples,!instant&&!phrases||adaptive);
+            var timed=WordTimes.cleaned(text,data,origin,samples+lead,!instant||adaptive);
             var spans=timed.spans();
+            if(lead>0)spans=spans.stream().map(w->new WordTimes.Span(w.word(),
+                Math.max(origin,w.start()-lead),Math.max(origin,w.end()-lead))).toList();
             double[] score=timed.scores();
             int copied=repeated(keys,spans,samples,end);
+            var allKeys=keys;
             if(copied>0){
                 if(score!=null)score=Arrays.copyOfRange(score,copied,score.length);
                 words=words.subList(copied,words.size());keys=keys.subList(copied,keys.size());
                 if(!spans.isEmpty())spans=spans.subList(copied,spans.size());
             }
             int blanks=data.get("num_trailing_blanks") instanceof Number n?n.intValue():0;
-            int first=Speech.Agreement.aligned(committed,keys);
+            int first=Hypotheses.aligned(committed,keys);
             // A word can acquire its last syllable just after a page closes.
             // Repair only the history and only if the previous prefix still aligns.
-            if(!previousLine.isBlank()&&first>=lineStart&&previousStart<lineStart){
+            if(english&&!previousLine.isBlank()&&first>=lineStart&&previousStart<lineStart){
                 var patch=String.join(" ",words.subList(previousStart,lineStart));
                 if(!patch.equals(previousLine)&&samePrefix(previousLine,patch)&&Revision.safe(previousLine,patch)){
                     events.accept(new Captions.Event(segment-1,patch,"",true,true,origin,
@@ -256,17 +338,24 @@ final class Nemotron implements AutoCloseable {
                 }
             }
             boolean ready=!keys.isEmpty()&&(Captions.clause(words.get(words.size()-1))||
-                    blanks>=3&&EARLY.contains(keys.get(keys.size()-1)));
-            int limit=end||blanks>=6||ready?words.size():Math.max(0,words.size()-1);
+                    english&&blanks>=3&&EARLY.contains(keys.get(keys.size()-1)));
+            int limit=end||blanks>=(english?6:8)||ready?words.size():Math.max(0,words.size()-1);
             // Never reopen a confirmed word in a shortened partial.
             limit=Math.max(first,limit);
-            if(!end&&!instant&&!phrases)limit=check.limit(keys,first,limit,blanks,samples,score,
-                    !words.isEmpty()&&Captions.clause(words.get(words.size()-1)));
-            if(!end&&limit>first&&limit==words.size()&&LiveCheck.openTail(words.get(limit-1),blanks))limit--;
-            if(!end&&blanks<8&&LiveCheck.splitContraction(keys))
+            check.disputed=-1;
+            if(!end&&!instant&&blanks<8&&limit>first&&data==raw){
+                int disputed=Hypotheses.disputed(raw,allKeys,copied+first,copied+limit);
+                if(disputed>=0)check.disputed=disputed-copied;
+            }
+            if(!end&&!instant)limit=check.limit(keys,first,limit,blanks,samples,score,
+                    !words.isEmpty()&&Captions.clause(words.get(words.size()-1)),english);
+            if(english&&!end&&limit>first&&limit==words.size()&&LiveCheck.openTail(words.get(limit-1),blanks))limit--;
+            if(english&&!end&&blanks<8&&LiveCheck.splitContraction(keys))
                 limit=Math.max(first,Math.min(limit,words.size()-2));
             boolean pause=end||blanks>=8;
-            if(phrases&&!pause&&limit-first<18)limit=first;
+            // Cinema batches at the rendering layer, where punctuation, width and the
+            // maximum dwell time are available. Let stable words start that timer.
+
             String delta=String.join(" ",words.subList(first,limit));
             String draft=instant&&!end?String.join(" ",words.subList(limit,words.size())):"";
             if(!delta.isEmpty()){
@@ -285,11 +374,12 @@ final class Nemotron implements AutoCloseable {
             }
             boolean split=!visible.isEmpty()&&(pause||Speech.wordCount(visible)>=18||Captions.stop(visible));
             var emitted=spans.isEmpty()?List.<WordTimes.Span>of():spans.subList(first,limit);
+            publishedSpans.addAll(emitted);
             if(!delta.isEmpty()||instant||split)
                 events.accept(new Captions.Event(segment,delta,draft,split,false,
                     emitted.isEmpty()?origin+samples:emitted.get(0).start(),emitted));
             if(split){
-                if(!rankedLine&&lineStart<limit&&first>=lineStart){
+                if(english&&!rankedLine&&lineStart<limit&&first>=lineStart){
                     String updated=String.join(" ",words.subList(lineStart,limit));
                     var candidate=spans.isEmpty()?List.<WordTimes.Span>of():spans.subList(lineStart,limit);
                     if(localPatch(visible,updated,lineFirst,candidate)){
@@ -297,11 +387,27 @@ final class Nemotron implements AutoCloseable {
                         visible=updated;
                     }
                 }
+                // Store only within this decoder window. Reconcile against
+                // final time spans without rewriting already painted captions.
+                if(!rankedLine&&lineStart<limit&&first>=lineStart){
+                    closedLines.add(new Closed(segment,lineStart,limit,visible,lineFirst,List.copyOf(publishedSpans)));
+                }
+                publishedSpans.clear();
                 previousStart=lineStart;
                 previousLine=rankedLine?"":visible;rankedLine=false;lineFirst=-1;
                 lineStart=limit;segment++;visible="";
             }
             if(end){
+                // Only the final decode is authoritative. Earlier partials can
+                // temporarily join a word with the beginning of the next line.
+                for(var line:closedLines){
+                    if(line.to()>words.size())continue;
+                    var candidate=spans.isEmpty()?List.<WordTimes.Span>of():spans.subList(line.from(),line.to());
+                    String patch=reconcile(line,words,candidate);
+                    if(localPatch(line.text(),patch,line.start(),candidate))
+                        events.accept(new Captions.Event(line.id(),patch,"",true,true,origin,candidate));
+                }
+                closedLines.clear();
                 check.reset();rankedLine=false;
                 carry=List.copyOf(committed.subList(Math.max(0,committed.size()-8),committed.size()));
                 origin+=samples;overlap=0;confirmedOverlap=-1;committed.clear();lineStart=previousStart=0;previousLine="";
@@ -365,6 +471,7 @@ final class Nemotron implements AutoCloseable {
     // The offline test harness can feed audio faster than real time.
     void run(InputStream pcm,BooleanSupplier closed,Speech.Signal signal,Publisher publisher,boolean realtime)throws Exception{
         boolean context=config.context();
+        publisher.english=config.language()==VideoLanguage.EN;
         publisher.adaptive=config.topics();
         publisher.check.rank=verify;
         stats.startRank();
@@ -379,6 +486,12 @@ final class Nemotron implements AutoCloseable {
             if(used){updateTopics(List.of());used=false;}
         }
         int samples=0,quiet=0;
+        // Nemotron 3.5 needs left context on abrupt starts. Feed it immediately,
+        // outside the capture clock, and compensate its timestamps on this stream.
+        if(!publisher.english){
+            publisher.lead=6400;
+            send(new byte[publisher.lead*4],publisher.lead*4);
+        }
         AdaptiveSpeech adaptive=new AdaptiveSpeech();
         Level level=new Level();
         // Capture runs separately. A slow CPU can buffer at most 5 s here.
@@ -453,6 +566,7 @@ final class Nemotron implements AutoCloseable {
                 }
                 if(finish&&samples>0){
                     publisher.update(send(eof,0),samples,true);
+                    publisher.lead=0;
                     stats.rank(publisher.check);
                     if(block!=eof){
                         publisher.resets++;

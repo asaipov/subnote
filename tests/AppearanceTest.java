@@ -25,6 +25,16 @@ final class AppearanceTest {
         }
         return null;
     }
+    // Pump Swing callbacks while the background storage queue completes.
+    static void await(java.util.function.BooleanSupplier ready){
+        if(ready.getAsBoolean())return;
+        var loop=Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+        long deadline=System.nanoTime()+5_000_000_000L;
+        var poll=new Timer(5,e->{if(ready.getAsBoolean()||System.nanoTime()>=deadline)loop.exit();});
+        poll.start();
+        try{loop.enter();}finally{poll.stop();}
+        Tests.check(ready.getAsBoolean());
+    }
     static void run()throws Exception{
         var dir=Files.createTempDirectory("subnote-ui");
         var db=new Deck(dir.resolve("mock.sqlite"));
@@ -32,8 +42,8 @@ final class AppearanceTest {
         try{
             SwingUtilities.invokeAndWait(()->{
                 try{
-                    var app=new Subnote();
                     for(boolean dark:new boolean[]{false,true}){
+                        var app=new Subnote();
                         prefs.putBoolean("night",dark);prefs.putInt("subtitleSize",36);prefs.putInt("textShade",37);
                         app.restoreAppearance(prefs);
                         Tests.check(Surface.dark==dark&&app.text.getFont().getSize()==36&&app.text.shade==37);
@@ -43,10 +53,12 @@ final class AppearanceTest {
                         Tests.check((image.getRGB(100,65)>>>24)==3&&app.dock.clear);
                         Tests.check(app.more.getWidth()>0&&app.more.getY()+app.more.getHeight()<=app.dock.getHeight());
                         app.status("Test failure",true);app.updateDock(Long.MAX_VALUE);
-                        Tests.check(!app.header.getComponent(0).isVisible()&&app.notice.getText().equals("Subnote"));
+                        Tests.check(!app.header.getComponent(0).isVisible()&&app.notice.getText().equals("Подробнее")&&app.notice.getToolTipText().equals("Test failure"));
                         Tests.check(app.more.getClientProperty("unread")==null);
                         var options=new Options(new Options.Values(Captions.Mode.BALANCED,Captions.Engine.restore("WHISPER"),true,"Словарь",
                             Deck.Target.LOCAL,"test",dark,26,70),0,false);
+                        Tests.check(java.util.Arrays.stream(options.nav).map(javax.swing.JButton::getText).toList()
+                            .equals(java.util.List.of("Основные","Субтитры","Перевод","Карточки","Звук")));
                         for(int i=0;i<options.nav.length;i++){
                             options.select(i);render(options.root,752,608);
                             Tests.check(options.nav[i].isSelected()&&options.body.getHeight()>380);
@@ -78,21 +90,23 @@ final class AppearanceTest {
                         var name=dark?"dark":"light";
                         var entry=new Study.Card("miss","скучать","I miss you.","Я скучаю.",name);
                         db.save(entry,Deck.Target.LOCAL,Study::anki);
-                        var r=new Review(db,name);render(r.root,764,508);r.overview();
-                        Tests.check(r.counts[0]==1);r.advance();
+                        var r=new Review(db,name);
+                        await(()->r.body.getComponentCount()>0);
+                        render(r.root,764,508);r.overview();await(()->r.counts!=null);
+                        Tests.check(r.counts[0]==1);r.advance();await(()->"question".equals(r.screen));
                         Tests.check(r.screen.equals("question")&&r.plans==null);
                         r.grade(1);Tests.check(db.grades(name,0)[1]==0);
                         r.advance();render(r.root,764,508);
                         Tests.check(r.screen.equals("answer")&&r.plans.length==4);
                         long offset=r.plans[2].interval().toMillis();long before=System.currentTimeMillis();
-                        r.advance();long after=System.currentTimeMillis();
+                        r.advance();await(()->"done".equals(r.screen));long after=System.currentTimeMillis();
                         var saved=db.list(name).get(0);
                         Tests.check(saved.due()>=before+offset&&saved.due()<=after+offset);
                         Tests.check(r.screen.equals("done")&&db.grades(name,0)[2]==1);
                         db.edit(saved,new Study.Card("miss","скучать по","I miss you.","Я скучаю.",name));
                         Tests.check(db.list(name).get(0).state().equals(saved.state()));
                         Tests.check(Review.counts(db.list(name),Long.MAX_VALUE)[1]==1);
-                        r.stats();render(r.root,764,508);r.editor(saved);render(r.root,764,508);r.browse();render(r.root,764,508);
+                        r.stats();await(()->r.body.getComponentCount()>0);render(r.root,764,508);r.editor(saved);render(r.root,764,508);r.browse();render(r.root,764,508);
                         r.close();
                     }
                 }catch(Exception e){throw new AssertionError(e);}

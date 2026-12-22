@@ -10,7 +10,10 @@ final class Speech implements AutoCloseable {
     private volatile Process input;
     private volatile Decoder engine,refiner;
     private volatile Nemotron streaming;
-    record Settings(Nemotron.Config config,AudioProfile audio,Captions.Mode mode){}
+    record Settings(Nemotron.Config config,AudioProfile audio,Captions.Mode mode,Runnable boundary,Consumer<String> failure){
+        Settings(Nemotron.Config config,AudioProfile audio,Captions.Mode mode,Runnable boundary){this(config,audio,mode,boundary,null);}
+        Settings(Nemotron.Config config,AudioProfile audio,Captions.Mode mode){this(config,audio,mode,()->{});}
+    }
     private volatile AudioFeed feed;
     private volatile boolean preparing;
     boolean preparing(){return preparing;}
@@ -192,7 +195,7 @@ final class Speech implements AutoCloseable {
                         notice.accept("FP16 не загрузился · на этот сеанс включён Nemotron INT8");
                     }else{
                         if(!nemoConfig.search())throw ex;
-                        streaming=openNemotron(new Nemotron.Config(false,"",false,nemoConfig.context(),false));
+                        streaming=openNemotron(new Nemotron.Config(false,"",false,nemoConfig.context(),false).forLanguage(nemoConfig.language()));
                         notice.accept("Nemotron · базовый поиск без терминов на этот сеанс");
                     }
                 }catch(Exception fallback){
@@ -231,10 +234,31 @@ final class Speech implements AutoCloseable {
             epoch=cut.epoch();
             Settings settings=cut.settings();
             if(settings!=null){
-                streaming.close();streaming=null;
+                if(!settings.config().equals(nemoConfig)||!settings.audio().equals(audio)){
+                    // Capture continues to buffer. Commit the switch only when
+                    // the replacement has acknowledged "ready".
+                    preparing=true;
+                    try{
+                        if(!streaming.reuse(settings.config(),settings.audio())){
+                            var next=new Nemotron(settings.config(),settings.audio(),stats);
+                            var old=streaming;
+                            streaming=next;
+                            old.close();
+                            if(closed){next.close();return;}
+                        }
+                    }catch(Exception ex){
+                        if(closed)return;
+                        var fail=settings.failure()==null?notice:settings.failure();
+                        if(!streaming.alive())loadStream();
+                        fail.accept("Сохранён прежний режим. "+ex.getMessage());
+                        continue;
+                    }finally{preparing=false;}
+                }
                 audio=settings.audio();nemoConfig=settings.config();
                 instant=settings.mode()==Captions.Mode.INSTANT;
                 whole=settings.mode()==Captions.Mode.CINEMA;
+                // The old publisher has flushed. Notify the UI before the first new event.
+                settings.boundary().run();
             }
         }
     }

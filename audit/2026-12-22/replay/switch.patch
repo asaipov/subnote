@@ -1,0 +1,14 @@
+--- nemotron.c
++++ switch.c
+@@ -66,6 +66,11 @@
+     int status=0;
+     if(!streams[0]||!send_frame("ready"))status=4;
+     while(!status && fread(&count,4,1,stdin)==1){
++        if((count==0x20000000u || count==0x20000001u) && !streams[0] && !streams[1]){
++            language=count==0x20000000u?"de":"ko";
++            if(!send_frame("ok")){status=7;break;}
++            continue;
++        }
+         // Secondary estimates are disposable. Do not decode 2 s of zeros
+         // just to throw away that context at an internal boundary.
+         if(count==0xc0000000u){
