@@ -122,7 +122,7 @@ dist/Subnote.app/Contents/MacOS/Subnote --check
 
 ## Linux
 
-Порядок сборки описан в [Desktop](.github/workflows/desktop.yml). Процесс запускается вручную.
+Сборка Linux в GitHub Actions приостановлена. Сейчас Desktop запускает только задания для macOS и Windows x64.
 
 ## Дополнительные компоненты
 
