@@ -66,6 +66,14 @@ jobs:
           bash native/bridge.sh
           bash native/glass.sh
           cp bin/SubnoteCapture bin/SubnoteBridge bin/libSubnoteGlass.dylib stage/bin/
+      - name: Build offline English to Russian translation on macOS
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S native/opus-build -B build/mac-opus -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build/mac-opus --config Release --target SubnoteOpus --parallel 3
+          cmake --install build/mac-opus --config Release --prefix stage --component Translation
+          codesign --force --sign - stage/bin/SubnoteOpus
+          python opus_model.py stage
       - shell: bash
         run: |
           curl -fsSL --retry 3 https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin -o stage/bin/ggml-silero-v6.2.0.bin
@@ -105,6 +113,10 @@ jobs:
             exit 0
           fi
           jpackage --type app-image --dest dist --input stage --name Subnote --app-version 1.0.0 --main-jar Subnote.jar --main-class Subnote --jlink-options "--strip-debug --no-man-pages --no-header-files" --add-modules java.desktop,java.prefs,jdk.crypto.ec,java.logging,java.sql,jdk.unsupported,java.management,java.naming
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            dist/Subnote.app/Contents/MacOS/Subnote --check | tee build/packaged-check.log
+            grep -F 'OPUS-MT EN → RU OK' build/packaged-check.log
+          fi
           cp README.md dist/
           tar -czf "Subnote-${{ matrix.os }}.tar.gz" -C dist .
       - uses: actions/upload-artifact@v4
