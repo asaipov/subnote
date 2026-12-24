@@ -43,7 +43,7 @@ jobs:
           "$root\Bin" >> $env:GITHUB_PATH
       - name: Install Vulkan tools on Linux builder
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev glslc
+        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev glslc spirv-headers
       - name: Add Vulkan worker alongside CPU worker
         if: runner.os != 'macOS'
         shell: bash
@@ -73,6 +73,8 @@ jobs:
           cp Subnote.jar stage/
           cp -R lib licenses stage/
       - name: Bundle Nemotron and check streaming and Silero
+        env:
+          SUBNOTE_DEBUG: '1'
         run: |
           python nemotron.py stage
           java -jar stage/Subnote.jar --check
